@@ -14,6 +14,7 @@ build:
 	@go build ./...
 
 verify: custom-gcl
+	@go tool release check
 	@go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 	@./custom-gcl run --show-stats=false ./...
 	@python3 scripts/update_agents_file_index.py --check

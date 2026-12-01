@@ -2,11 +2,11 @@
 # source code is governed by the Apache v2 license that can be found in the
 # LICENSE file.
 
-# Run tests and linters on main and release changes, pull requests, and automation requests.
+# Run tests and linters on every pushed branch, pull requests, and automation requests.
 
 on:
   push:
-    branches: [main, "v*"]
+    branches: ["**"]
   pull_request:
     branches: [main, "v*"]
   workflow_dispatch:
