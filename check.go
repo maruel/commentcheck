@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -56,7 +57,7 @@ func checkFile(fset *token.FileSet, f *ast.File, test bool) []Violation {
 func checkExportedDocs(fset *token.FileSet, decls []declName) []Violation {
 	var vs []Violation
 	for _, d := range decls {
-		if !ast.IsExported(d.name) || d.kind == "value" || d.method && commonMethods[d.name] {
+		if !ast.IsExported(d.name) || d.kind == "value" || d.method && slices.Contains(commonMethods, d.name) {
 			continue
 		}
 		if d.doc == nil {
@@ -177,22 +178,22 @@ type declName struct {
 // commonMethods lists the method names that implement well-known standard
 // library interfaces. Like revive's exported rule, methods with these names
 // are exempt from the doc comment requirement.
-var commonMethods = map[string]bool{
-	"Close":     true,
-	"Error":     true,
-	"Flush":     true,
-	"Read":      true,
-	"ReadByte":  true,
-	"ReadFrom":  true,
-	"ReadRune":  true,
-	"Scan":      true,
-	"Seek":      true,
-	"ServeHTTP": true,
-	"String":    true,
-	"Unwrap":    true,
-	"Value":     true,
-	"Write":     true,
-	"WriteTo":   true,
+var commonMethods = []string{
+	"Close",
+	"Error",
+	"Flush",
+	"Read",
+	"ReadByte",
+	"ReadFrom",
+	"ReadRune",
+	"Scan",
+	"Seek",
+	"ServeHTTP",
+	"String",
+	"Unwrap",
+	"Value",
+	"Write",
+	"WriteTo",
 }
 
 // collectDeclNames returns the declarations that carry or could carry a doc

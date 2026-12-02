@@ -15,7 +15,6 @@ import (
 
 // fileOf reads a file of the package written by writeModule.
 func fileOf(t *testing.T, pkg Package, name string) string {
-	t.Helper()
 	src, err := os.ReadFile(filepath.Join(pkg.Dir, name))
 	if err != nil {
 		t.Fatal(err)
@@ -131,36 +130,38 @@ func TestFixPackage(t *testing.T) {
 	})
 }
 
-func TestFixContents(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "a.go")
-	src := "package p\n\n// Foo does X.\n\nfunc Foo() {}\n"
-	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	fix := &Fix{File: path, Start: 4, End: 4}
-	contents, err := fix.Contents()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "package p\n\n// Foo does X.\nfunc Foo() {}\n"; string(contents[path]) != want {
-		t.Fatalf("got:\n%s\nwant:\n%s", contents[path], want)
-	}
-	if got, err := os.ReadFile(path); err != nil || string(got) != src {
-		t.Fatalf("Contents modified the file on disk: %v, %s", err, got)
-	}
-
-	// Stale fixes are rejected.
-	for _, fix := range []*Fix{
-		{File: path, Start: 99, End: 100},
-		{File: path, Start: 2, End: 1},
-		{File: filepath.Join(dir, "nope.go"), Start: 1, End: 1},
-		{File: path, Start: 1, End: 1, Text: "// Foo does X.", DstLine: 1}, // already in place
-	} {
-		if _, err := fix.Contents(); err == nil {
-			t.Fatalf("expected an error for %+v", fix)
+func TestFix(t *testing.T) {
+	t.Run("Contents", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "a.go")
+		src := "package p\n\n// Foo does X.\n\nfunc Foo() {}\n"
+		if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
 		}
-	}
+		fix := &Fix{File: path, Start: 4, End: 4}
+		contents, err := fix.Contents()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "package p\n\n// Foo does X.\nfunc Foo() {}\n"; string(contents[path]) != want {
+			t.Fatalf("got:\n%s\nwant:\n%s", contents[path], want)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != src {
+			t.Fatalf("Contents modified the file on disk: %v, %s", err, got)
+		}
+
+		// Stale fixes are rejected.
+		for _, fix := range []*Fix{
+			{File: path, Start: 99, End: 100},
+			{File: path, Start: 2, End: 1},
+			{File: filepath.Join(dir, "nope.go"), Start: 1, End: 1},
+			{File: path, Start: 1, End: 1, Text: "// Foo does X.", DstLine: 1}, // already in place
+		} {
+			if _, err := fix.Contents(); err == nil {
+				t.Fatalf("expected an error for %+v", fix)
+			}
+		}
+	})
 }
 
 func TestFixKeepsPermissions(t *testing.T) {

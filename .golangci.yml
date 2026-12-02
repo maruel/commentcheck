@@ -35,6 +35,7 @@ linters:
     - gosec
     - gosmopolitan
     - grouper
+    - idiomcheck
     - iface
     - importas
     - inamedparam
@@ -80,6 +81,10 @@ linters:
       commentcheck:
         type: module
         description: Exported declarations need doc comments starting with their name; doc comments must attach to their declaration.
+        settings: {}
+      idiomcheck:
+        type: module
+        description: Owner Go idioms; no t.Helper, map[T]bool sets, test defer, unbubbled test sleep, or method-named top-level tests.
         settings: {}
       methodfilecheck:
         type: module

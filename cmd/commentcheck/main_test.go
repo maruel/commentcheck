@@ -17,7 +17,6 @@ import (
 
 // writeModule writes a one-package module and changes into it.
 func writeModule(t *testing.T, files map[string]string) string {
-	t.Helper()
 	dir := t.TempDir()
 	t.Chdir(dir)
 	all := map[string]string{"go.mod": "module p\n\ngo 1.27\n"}

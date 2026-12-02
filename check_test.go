@@ -18,7 +18,6 @@ import (
 // writeModule writes a one-package module, changes into it, and returns its
 // Package.
 func writeModule(t *testing.T, files map[string]string) Package {
-	t.Helper()
 	dir := t.TempDir()
 	t.Chdir(dir)
 	all := map[string]string{"go.mod": "module p\n\ngo 1.27\n"}
@@ -45,7 +44,6 @@ func writeModule(t *testing.T, files map[string]string) Package {
 // runCheck returns the violation messages for the files, with absolute paths
 // made relative for stable assertions.
 func runCheck(t *testing.T, files map[string]string) []string {
-	t.Helper()
 	pkg := writeModule(t, files)
 	vs, err := Check(pkg)
 	if err != nil {

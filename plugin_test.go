@@ -47,8 +47,7 @@ func TestRegistered(t *testing.T) {
 }
 
 // applyEdits applies the edits to the source, like golangci-lint's fixer would.
-func applyEdits(t *testing.T, fset *token.FileSet, src []byte, edits []analysis.TextEdit) []byte {
-	t.Helper()
+func applyEdits(fset *token.FileSet, src []byte, edits []analysis.TextEdit) []byte {
 	type rng struct {
 		start, end int
 		text       []byte
@@ -70,7 +69,6 @@ func applyEdits(t *testing.T, fset *token.FileSet, src []byte, edits []analysis.
 
 // write writes a source file to disk.
 func write(t *testing.T, path, src string) {
-	t.Helper()
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +118,7 @@ func TestSuggestedEdits(t *testing.T) {
 				}
 				last = fset.Position(e.End).Offset
 			}
-			fixed := applyEdits(t, fset, []byte(c.src), edits)
+			fixed := applyEdits(fset, []byte(c.src), edits)
 			// golangci-lint runs the configured formatters over fixed files, so
 			// compare gofmt clean on both sides.
 			got, err := format.Source(fixed)
