@@ -51,7 +51,5 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: "Check: build"
-        run: make build
       - name: "Check: verify"
         run: make verify

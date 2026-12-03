@@ -1,17 +1,22 @@
-# Build, verify, and test the Go linter and its AGENTS.md index.
+# Fix, verify, and test the Go linter and its AGENTS.md index.
 
 .DEFAULT_GOAL := help
 
-.PHONY: build custom-gcl git-hooks help test verify
+.PHONY: custom-gcl fix git-hooks help test verify
 
 help:
-	@printf '  %-14s - %s\n' 'make build' 'Build all Go packages'
+	@printf '  %-14s - %s\n' 'make fix' 'Apply lint fixes, format Go source, and refresh the file index'
 	@printf '  %-14s - %s\n' 'make verify' 'Run the static checks'
 	@printf '  %-14s - %s\n' 'make test' 'Run Go tests with the race detector'
 	@printf '  %-14s - %s\n' 'make git-hooks' 'Install Git hooks'
 
-build:
-	@go build ./...
+fix: custom-gcl
+	@# The plugin fixes only within a file; the standalone fixer also moves code
+	@# across files. It runs the version .custom-gcl.yml pins.
+	@go run github.com/maruel/methodfilecheck/cmd/methodfilecheck@$$(awk '/maruel\/methodfilecheck$$/ {getline; print $$2}' .custom-gcl.yml) -fix ./...
+	@./custom-gcl run --show-stats=false --fix ./...
+	@go tool golangci-lint fmt
+	@python3 scripts/update_agents_file_index.py
 
 verify: custom-gcl
 	@go tool release check
