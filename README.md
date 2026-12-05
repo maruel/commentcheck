@@ -12,6 +12,10 @@ that look like they belong to a declaration in the same file:
   is separated from it by blank lines only is a doc comment that lost its
   attachment. It is reported whether it names the next declaration (detached
   by a blank line) or another one (misplaced before a different declaration).
+- Exported doc comments referencing imported symbols (`pkg.Symbol`) or
+  same-package methods (`Type.Method`) must use Go doc link syntax
+  (`[pkg.Symbol]`, `[Type.Method]`). Code blocks, URLs, quoted strings, and
+  parameter lists are ignored.
 - Comments starting with a directive (`//go:…`, `//+build`) are ignored, as
   are generated files.
 

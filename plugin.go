@@ -49,7 +49,7 @@ func newPlugin(conf any) (register.LinterPlugin, error) {
 
 type plugin struct{}
 
-// BuildAnalyzers implements register.LinterPlugin.
+// BuildAnalyzers implements [register.LinterPlugin].
 func (plugin) BuildAnalyzers() ([]*analysis.Analyzer, error) {
 	return []*analysis.Analyzer{
 		{
@@ -60,7 +60,7 @@ func (plugin) BuildAnalyzers() ([]*analysis.Analyzer, error) {
 	}, nil
 }
 
-// GetLoadMode implements register.LinterPlugin.
+// GetLoadMode implements [register.LinterPlugin].
 func (plugin) GetLoadMode() string {
 	return register.LoadModeSyntax
 }

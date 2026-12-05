@@ -32,7 +32,7 @@ func (v *Violation) String() string {
 }
 
 // checkFile reports the violations of one parsed file.
-func checkFile(fset *token.FileSet, f *ast.File, test bool) []Violation {
+func checkFile(fset *token.FileSet, f *ast.File, test bool, pkgMethods map[string]struct{}) []Violation {
 	decls := collectDeclNames(f)
 	docComments := map[*ast.CommentGroup]struct{}{}
 	declNames := map[string]struct{}{}
@@ -45,6 +45,7 @@ func checkFile(fset *token.FileSet, f *ast.File, test bool) []Violation {
 	var violations []Violation
 	if !test {
 		violations = append(violations, checkExportedDocs(fset, decls)...)
+		violations = append(violations, checkDocLinks(fset, f, pkgMethods)...)
 	}
 	violations = append(violations, checkDetachedComments(fset, f, docComments, declNames, decls)...)
 	return violations

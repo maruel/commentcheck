@@ -75,22 +75,28 @@ func ListPackages(patterns []string) ([]Package, error) {
 // detached comment, sorted by file then line.
 func Check(pkg Package) ([]Violation, error) {
 	fset := token.NewFileSet()
+	var nonTest []*ast.File
+	for _, name := range slices.Concat(pkg.GoFiles, pkg.CgoFiles) {
+		f, err := parseNonGenerated(fset, filepath.Join(pkg.Dir, name))
+		if err != nil {
+			return nil, err
+		}
+		if f != nil {
+			nonTest = append(nonTest, f)
+		}
+	}
+	pkgMethods := collectPackageMethods(nonTest)
 	var violations []Violation
-	for _, group := range []struct {
-		names []string
-		test  bool
-	}{
-		{pkg.GoFiles, false},
-		{pkg.CgoFiles, false},
-		{pkg.TestGoFiles, true},
-		{pkg.XTestGoFiles, true},
-	} {
-		for _, name := range group.names {
-			vs, err := checkPath(fset, filepath.Join(pkg.Dir, name), group.test)
-			if err != nil {
-				return nil, err
-			}
-			violations = append(violations, vs...)
+	for _, f := range nonTest {
+		violations = append(violations, checkFile(fset, f, false, pkgMethods)...)
+	}
+	for _, name := range slices.Concat(pkg.TestGoFiles, pkg.XTestGoFiles) {
+		f, err := parseNonGenerated(fset, filepath.Join(pkg.Dir, name))
+		if err != nil {
+			return nil, err
+		}
+		if f != nil {
+			violations = append(violations, checkFile(fset, f, true, nil)...)
 		}
 	}
 	sortViolations(violations)
@@ -102,27 +108,34 @@ func Check(pkg Package) ([]Violation, error) {
 // golangci-lint module plugins that parse the code themselves. The file names
 // in fset must be absolute. It does not sort the violations.
 func CheckSyntax(fset *token.FileSet, files []*ast.File) []Violation {
+	var nonTest []*ast.File
+	for _, f := range files {
+		if !ast.IsGenerated(f) && !strings.HasSuffix(fset.Position(f.Pos()).Filename, "_test.go") {
+			nonTest = append(nonTest, f)
+		}
+	}
+	pkgMethods := collectPackageMethods(nonTest)
 	var violations []Violation
 	for _, f := range files {
 		if ast.IsGenerated(f) {
 			continue
 		}
 		test := strings.HasSuffix(fset.Position(f.Pos()).Filename, "_test.go")
-		violations = append(violations, checkFile(fset, f, test)...)
+		violations = append(violations, checkFile(fset, f, test, pkgMethods)...)
 	}
 	return violations
 }
 
-// checkPath parses one source file and reports its violations.
-func checkPath(fset *token.FileSet, path string, test bool) ([]Violation, error) {
+// parseNonGenerated parses one source file and returns nil when it is generated.
+func parseNonGenerated(fset *token.FileSet, path string) (*ast.File, error) {
 	f, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 	if ast.IsGenerated(f) {
-		return nil, nil
+		return nil, nil //nolint:nilnil // Generated files are skipped cleanly.
 	}
-	return checkFile(fset, f, test), nil
+	return f, nil
 }
 
 func sortViolations(vs []Violation) {

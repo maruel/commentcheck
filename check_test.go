@@ -174,6 +174,22 @@ func Foo() {}
 func TestFoo(t *T) {}
 `,
 			}},
+			{"doc links are accepted", map[string]string{
+				"a.go": `package p
+
+import "io"
+
+// Foo implements [io.Reader] and calls [Foo.Bar].
+//
+//	var _ io.Reader = (*Foo)(nil)
+//
+// See https://pkg.go.dev/io#Reader and "io.Reader".
+type Foo struct{}
+
+// Bar does work.
+func (f *Foo) Bar() {}
+`,
+			}},
 		}
 		for _, c := range cases {
 			t.Run(c.name, func(t *testing.T) {
@@ -247,6 +263,16 @@ func TestFoo(t *T) {}
 				"comment detached by code between declarations",
 				map[string]string{"a.go": "package p\n\n// Bar does Y.\nconst c = 1\n\n// Foo does X.\nfunc Foo() {}\n"},
 				nil,
+			},
+			{
+				"unlinked imported symbol in doc comment",
+				map[string]string{"a.go": "package p\n\nimport \"io\"\n\n// Foo implements io.Reader.\ntype Foo struct{}\n"},
+				[]string{"a.go:5: doc comment references io.Reader without Go doc link syntax; write [io.Reader]"},
+			},
+			{
+				"unlinked package method in doc comment",
+				map[string]string{"a.go": "package p\n\n// Foo calls Foo.Bar.\ntype Foo struct{}\n\n// Bar does work.\nfunc (f *Foo) Bar() {}\n"},
+				[]string{"a.go:3: doc comment references Foo.Bar without Go doc link syntax; write [Foo.Bar]"},
 			},
 		}
 		for _, c := range cases {
