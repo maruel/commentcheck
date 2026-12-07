@@ -7,6 +7,11 @@
 package commentcheck
 
 import (
+	"go/ast"
+	"go/importer"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"maps"
 	"os"
 	"path/filepath"
@@ -274,6 +279,19 @@ func (f *Foo) Bar() {}
 				map[string]string{"a.go": "package p\n\n// Foo calls Foo.Bar.\ntype Foo struct{}\n\n// Bar does work.\nfunc (f *Foo) Bar() {}\n"},
 				[]string{"a.go:3: doc comment references Foo.Bar without Go doc link syntax; write [Foo.Bar]"},
 			},
+			{
+				"unlinked CamelCase constant in doc comment",
+				map[string]string{"a.go": "package p\n\n// Kind identifies a block.\ntype Kind string\n\nconst (\n\tKindText Kind = \"text\"\n)\n\n// Block holds KindText data.\ntype Block struct{}\n"},
+				[]string{"a.go:10: doc comment references KindText without Go doc link syntax; write [KindText]"},
+			},
+			{
+				"broken same-package doc link",
+				map[string]string{"a.go": "package p\n\n// Foo refers to [MissingSym] and [Foo.NoSuchMethod].\ntype Foo struct{}\n"},
+				[]string{
+					"a.go:3: doc comment link [MissingSym] does not resolve in this package",
+					"a.go:3: doc comment link [Foo.NoSuchMethod] does not resolve in this package",
+				},
+			},
 		}
 		for _, c := range cases {
 			t.Run(c.name, func(t *testing.T) {
@@ -363,4 +381,41 @@ func TestCheckFixes(t *testing.T) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
 	})
+}
+
+func TestCheckTypes(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.go")
+	src := `package p
+
+import "io"
+
+// Foo implements [io.Reader] and [io.Reader.Read], not [io.Missing] or [io.Reader.Missing].
+type Foo struct{ R io.Reader }
+`
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, path, src, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := types.Config{Importer: importer.Default()}
+	pkg, err := cfg.Check("p", fset, []*ast.File{f}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vs := CheckTypes(fset, []*ast.File{f}, pkg)
+	got := make([]string, len(vs))
+	for i := range vs {
+		got[i] = vs[i].Message
+	}
+	want := []string{
+		"doc comment link [io.Missing] does not resolve in package io",
+		"doc comment link [io.Reader.Missing] does not resolve in package io",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
 }

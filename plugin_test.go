@@ -31,7 +31,7 @@ func TestRegistered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.GetLoadMode() != register.LoadModeSyntax {
+	if p.GetLoadMode() != register.LoadModeTypesInfo {
 		t.Fatalf("got %q", p.GetLoadMode())
 	}
 	analyzers, err := p.BuildAnalyzers()

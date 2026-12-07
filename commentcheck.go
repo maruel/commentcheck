@@ -20,6 +20,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io"
 	"os/exec"
 	"path/filepath"
@@ -45,9 +46,11 @@ func ListPackages(patterns []string) ([]Package, error) {
 	}
 	args := append([]string{"list", "-json"}, patterns...)
 	cmd := exec.Command("go", args...) //nolint:noctx // Package listing has no caller context.
-	out, err := cmd.CombinedOutput()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("go %s: %w\n%s", strings.Join(args, " "), err, bytes.TrimSpace(out))
+		return nil, fmt.Errorf("go %s: %w\n%s", strings.Join(args, " "), err, bytes.TrimSpace(stderr.Bytes()))
 	}
 	dec := json.NewDecoder(bytes.NewReader(out))
 	var pkgs []Package
@@ -85,10 +88,10 @@ func Check(pkg Package) ([]Violation, error) {
 			nonTest = append(nonTest, f)
 		}
 	}
-	pkgMethods := collectPackageMethods(nonTest)
+	syms := collectPackageSymbols(nonTest)
 	var violations []Violation
 	for _, f := range nonTest {
-		violations = append(violations, checkFile(fset, f, false, pkgMethods)...)
+		violations = append(violations, checkFile(fset, f, false, syms, nil)...)
 	}
 	for _, name := range slices.Concat(pkg.TestGoFiles, pkg.XTestGoFiles) {
 		f, err := parseNonGenerated(fset, filepath.Join(pkg.Dir, name))
@@ -96,7 +99,7 @@ func Check(pkg Package) ([]Violation, error) {
 			return nil, err
 		}
 		if f != nil {
-			violations = append(violations, checkFile(fset, f, true, nil)...)
+			violations = append(violations, checkFile(fset, f, true, pkgSymbols{}, nil)...)
 		}
 	}
 	sortViolations(violations)
@@ -104,24 +107,32 @@ func Check(pkg Package) ([]Violation, error) {
 }
 
 // CheckSyntax reports violations for already parsed files belonging to one
-// package, skipping generated files. It is meant for integrations like
-// golangci-lint module plugins that parse the code themselves. The file names
-// in fset must be absolute. It does not sort the violations.
+// package, skipping generated files. It is meant for integrations that parse
+// the code themselves without type information. The file names in fset must be
+// absolute. It does not sort the violations.
 func CheckSyntax(fset *token.FileSet, files []*ast.File) []Violation {
+	return CheckTypes(fset, files, nil)
+}
+
+// CheckTypes reports violations for already parsed files belonging to one
+// package, skipping generated files. When pkg is non-nil, bracketed Go doc
+// links referencing imported packages are also checked against pkg's imports.
+// The file names in fset must be absolute. It does not sort the violations.
+func CheckTypes(fset *token.FileSet, files []*ast.File, pkg *types.Package) []Violation {
 	var nonTest []*ast.File
 	for _, f := range files {
 		if !ast.IsGenerated(f) && !strings.HasSuffix(fset.Position(f.Pos()).Filename, "_test.go") {
 			nonTest = append(nonTest, f)
 		}
 	}
-	pkgMethods := collectPackageMethods(nonTest)
+	syms := collectPackageSymbols(nonTest)
 	var violations []Violation
 	for _, f := range files {
 		if ast.IsGenerated(f) {
 			continue
 		}
 		test := strings.HasSuffix(fset.Position(f.Pos()).Filename, "_test.go")
-		violations = append(violations, checkFile(fset, f, test, pkgMethods)...)
+		violations = append(violations, checkFile(fset, f, test, syms, pkg)...)
 	}
 	return violations
 }

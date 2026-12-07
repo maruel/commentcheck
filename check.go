@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"go/types"
 	"slices"
 	"strings"
 	"unicode"
@@ -32,7 +33,7 @@ func (v *Violation) String() string {
 }
 
 // checkFile reports the violations of one parsed file.
-func checkFile(fset *token.FileSet, f *ast.File, test bool, pkgMethods map[string]struct{}) []Violation {
+func checkFile(fset *token.FileSet, f *ast.File, test bool, syms pkgSymbols, typesPkg *types.Package) []Violation {
 	decls := collectDeclNames(f)
 	docComments := map[*ast.CommentGroup]struct{}{}
 	declNames := map[string]struct{}{}
@@ -49,7 +50,7 @@ func checkFile(fset *token.FileSet, f *ast.File, test bool, pkgMethods map[strin
 	var violations []Violation
 	if !test {
 		violations = append(violations, checkExportedDocs(fset, decls)...)
-		violations = append(violations, checkDocLinks(fset, f, lines, pkgMethods)...)
+		violations = append(violations, checkDocLinks(fset, f, lines, syms, typesPkg)...)
 	}
 	violations = append(violations, checkDetachedComments(fset, f, lines, docComments, declNames, decls)...)
 	return violations

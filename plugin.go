@@ -62,11 +62,11 @@ func (plugin) BuildAnalyzers() ([]*analysis.Analyzer, error) {
 
 // GetLoadMode implements [register.LinterPlugin].
 func (plugin) GetLoadMode() string {
-	return register.LoadModeSyntax
+	return register.LoadModeTypesInfo
 }
 
 func pluginRun(pass *analysis.Pass) (any, error) {
-	for _, v := range CheckSyntax(pass.Fset, pass.Files) {
+	for _, v := range CheckTypes(pass.Fset, pass.Files, pass.Pkg) {
 		diag := analysis.Diagnostic{Pos: v.Pos, Message: v.Message, Category: "commentcheck"}
 		// All fixes reorder one file, so every violation carries suggested
 		// edits for `golangci-lint run --fix`.

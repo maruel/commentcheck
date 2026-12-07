@@ -2,7 +2,7 @@
 // source code is governed by the Apache v2 license that can be found in the
 // LICENSE file.
 
-// Go doc link syntax checks for exported doc comments.
+// Go doc link syntax and target resolution checks for exported doc comments.
 
 package commentcheck
 
@@ -11,45 +11,80 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"go/types"
 	"regexp"
 	"slices"
 	"strings"
 )
 
 var (
-	qualSymRe  = regexp.MustCompile(`\b([a-z][a-z0-9_]*)\.([A-Z][A-Za-z0-9_]*)\b`)
-	typeMethRe = regexp.MustCompile(`\b([A-Z][A-Za-z0-9_]*)\.([A-Z][A-Za-z0-9_]*)\b`)
+	qualSymRe    = regexp.MustCompile(`\b([a-z][a-z0-9_]*)\.([A-Z][A-Za-z0-9_]*)\b`)
+	typeMethRe   = regexp.MustCompile(`\b([A-Z][A-Za-z0-9_]*)\.([A-Z][A-Za-z0-9_]*)\b`)
+	constSymRe   = regexp.MustCompile(`\b([A-Z][A-Za-z0-9_]*)\b`)
+	bracketRefRe = regexp.MustCompile(`\[(\*?)([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Z][A-Za-z0-9_]*){0,2})\]`)
 )
 
-// collectPackageMethods returns the exported Type.Method names declared across
-// non-test files of one package.
-func collectPackageMethods(files []*ast.File) map[string]struct{} {
-	methods := map[string]struct{}{}
+// pkgSymbols indexes exported symbols declared across non-test files of one package.
+type pkgSymbols struct {
+	all     map[string]struct{}
+	consts  map[string]struct{}
+	methods map[string]struct{}
+}
+
+// collectPackageSymbols collects exported top-level symbols, CamelCase
+// constants, and Type.Method names declared across non-test files of one package.
+func collectPackageSymbols(files []*ast.File) pkgSymbols {
+	syms := pkgSymbols{
+		all:     map[string]struct{}{},
+		consts:  map[string]struct{}{},
+		methods: map[string]struct{}{},
+	}
 	for _, f := range files {
 		for _, decl := range f.Decls {
 			switch d := decl.(type) {
 			case *ast.FuncDecl:
-				if !ast.IsExported(d.Name.Name) || d.Recv == nil || len(d.Recv.List) == 0 {
+				if !ast.IsExported(d.Name.Name) {
+					continue
+				}
+				if d.Recv == nil || len(d.Recv.List) == 0 {
+					syms.all[d.Name.Name] = struct{}{}
 					continue
 				}
 				recv := receiverTypeName(d.Recv.List[0].Type)
 				if ast.IsExported(recv) {
-					methods[recv+"."+d.Name.Name] = struct{}{}
+					ref := recv + "." + d.Name.Name
+					syms.methods[ref] = struct{}{}
+					syms.all[ref] = struct{}{}
 				}
 			case *ast.GenDecl:
 				for _, spec := range d.Specs {
-					ts, ok := spec.(*ast.TypeSpec)
-					if !ok || !ast.IsExported(ts.Name.Name) {
-						continue
-					}
-					it, ok := ts.Type.(*ast.InterfaceType)
-					if !ok || it.Methods == nil {
-						continue
-					}
-					for _, m := range it.Methods.List {
-						for _, name := range m.Names {
-							if ast.IsExported(name.Name) {
-								methods[ts.Name.Name+"."+name.Name] = struct{}{}
+					switch s := spec.(type) {
+					case *ast.TypeSpec:
+						if !ast.IsExported(s.Name.Name) {
+							continue
+						}
+						syms.all[s.Name.Name] = struct{}{}
+						it, ok := s.Type.(*ast.InterfaceType)
+						if !ok || it.Methods == nil {
+							continue
+						}
+						for _, m := range it.Methods.List {
+							for _, name := range m.Names {
+								if ast.IsExported(name.Name) {
+									ref := s.Name.Name + "." + name.Name
+									syms.methods[ref] = struct{}{}
+									syms.all[ref] = struct{}{}
+								}
+							}
+						}
+					case *ast.ValueSpec:
+						for _, name := range s.Names {
+							if !ast.IsExported(name.Name) {
+								continue
+							}
+							syms.all[name.Name] = struct{}{}
+							if d.Tok == token.CONST && isCamelCase(name.Name) {
+								syms.consts[name.Name] = struct{}{}
 							}
 						}
 					}
@@ -57,15 +92,24 @@ func collectPackageMethods(files []*ast.File) map[string]struct{} {
 			}
 		}
 	}
-	return methods
+	return syms
 }
 
-// checkDocLinks reports unlinked pkg.Symbol and Type.Method references in
-// exported doc comments of f.
-func checkDocLinks(fset *token.FileSet, f *ast.File, lines []string, pkgMethods map[string]struct{}) []Violation {
+// checkDocLinks reports unlinked pkg.Symbol, Type.Method, and CamelCase const
+// references, plus broken doc links, in exported doc comments of f.
+func checkDocLinks(fset *token.FileSet, f *ast.File, lines []string, syms pkgSymbols, typesPkg *types.Package) []Violation {
 	imports := collectFileImports(f)
-	if len(imports) == 0 && len(pkgMethods) == 0 {
-		return nil
+	importedPkgs := map[string]*types.Package{}
+	if typesPkg != nil {
+		byPath := make(map[string]*types.Package, len(typesPkg.Imports()))
+		for _, imp := range typesPkg.Imports() {
+			byPath[imp.Path()] = imp
+		}
+		for name, path := range imports {
+			if p, ok := byPath[path]; ok {
+				importedPkgs[name] = p
+			}
+		}
 	}
 	var vs []Violation
 	seen := map[*ast.Comment]struct{}{}
@@ -78,9 +122,10 @@ func checkDocLinks(fset *token.FileSet, f *ast.File, lines []string, pkgMethods 
 				continue
 			}
 			seen[c] = struct{}{}
-			if v, ok := checkCommentDocLinks(fset, c, lines, imports, pkgMethods, self); ok {
+			if v, ok := checkCommentDocLinks(fset, c, lines, imports, syms, self); ok {
 				vs = append(vs, v)
 			}
+			vs = append(vs, checkBrokenDocLinks(fset, c, imports, importedPkgs, syms, typesPkg)...)
 		}
 	}
 
@@ -102,6 +147,7 @@ func checkDocLinks(fset *token.FileSet, f *ast.File, lines []string, pkgMethods 
 			checkGroup(d.Doc, self)
 		case *ast.GenDecl:
 			exported := false
+			selfDecl := ""
 			for _, spec := range d.Specs {
 				switch s := spec.(type) {
 				case *ast.TypeSpec:
@@ -109,28 +155,38 @@ func checkDocLinks(fset *token.FileSet, f *ast.File, lines []string, pkgMethods 
 						continue
 					}
 					exported = true
+					if len(d.Specs) == 1 {
+						selfDecl = s.Name.Name
+					}
 					checkGroup(s.Doc, s.Name.Name)
 					checkGroup(s.Comment, s.Name.Name)
 					if st, ok := s.Type.(*ast.StructType); ok && st.Fields != nil {
 						for _, field := range st.Fields.List {
-							checkGroup(field.Doc, s.Name.Name)
-							checkGroup(field.Comment, s.Name.Name)
+							fSelf := s.Name.Name
+							if len(field.Names) == 1 {
+								fSelf = field.Names[0].Name
+							}
+							checkGroup(field.Doc, fSelf)
+							checkGroup(field.Comment, fSelf)
 						}
 					}
 					if it, ok := s.Type.(*ast.InterfaceType); ok && it.Methods != nil {
 						for _, m := range it.Methods.List {
-							self := s.Name.Name
+							mSelf := s.Name.Name
 							if len(m.Names) == 1 {
-								self = s.Name.Name + "." + m.Names[0].Name
+								mSelf = s.Name.Name + "." + m.Names[0].Name
 							}
-							checkGroup(m.Doc, self)
-							checkGroup(m.Comment, self)
+							checkGroup(m.Doc, mSelf)
+							checkGroup(m.Comment, mSelf)
 						}
 					}
 				case *ast.ValueSpec:
 					for _, name := range s.Names {
 						if ast.IsExported(name.Name) {
 							exported = true
+							if len(d.Specs) == 1 {
+								selfDecl = name.Name
+							}
 							checkGroup(s.Doc, name.Name)
 							checkGroup(s.Comment, name.Name)
 							break
@@ -139,7 +195,7 @@ func checkDocLinks(fset *token.FileSet, f *ast.File, lines []string, pkgMethods 
 				}
 			}
 			if exported {
-				checkGroup(d.Doc, "")
+				checkGroup(d.Doc, selfDecl)
 			}
 		}
 	}
@@ -153,11 +209,8 @@ type docLinkSpan struct {
 
 // checkCommentDocLinks scans one // comment line for unlinked symbol references
 // and returns a single violation with an in-place [Fix] when any are found.
-func checkCommentDocLinks(fset *token.FileSet, c *ast.Comment, lines []string, imports, pkgMethods map[string]struct{}, self string) (Violation, bool) {
-	body := strings.TrimPrefix(c.Text, "//")
-	body = strings.TrimPrefix(body, " ")
-	if strings.HasPrefix(body, "\t") || strings.HasPrefix(body, "  ") ||
-		strings.HasPrefix(body, "go:") || strings.HasPrefix(body, "nolint") || strings.HasPrefix(body, "+") {
+func checkCommentDocLinks(fset *token.FileSet, c *ast.Comment, lines []string, imports map[string]string, syms pkgSymbols, self string) (Violation, bool) {
+	if skipDocCommentLine(c.Text) {
 		return Violation{}, false
 	}
 	var spans []docLinkSpan
@@ -177,10 +230,26 @@ func checkCommentDocLinks(fset *token.FileSet, c *ast.Comment, lines []string, i
 		if ref == self {
 			continue
 		}
-		if _, ok := pkgMethods[ref]; !ok {
+		if _, ok := syms.methods[ref]; !ok {
 			continue
 		}
 		if skipDocLinkMatch(c.Text, m[0]) {
+			continue
+		}
+		spans = append(spans, docLinkSpan{start: m[0], end: m[1], ref: ref})
+	}
+	for _, m := range constSymRe.FindAllStringSubmatchIndex(c.Text, -1) {
+		ref := c.Text[m[0]:m[1]]
+		if ref == self || (self != "" && strings.HasSuffix(self, "."+ref)) {
+			continue
+		}
+		if _, ok := syms.consts[ref]; !ok {
+			continue
+		}
+		if skipDocLinkMatch(c.Text, m[0]) {
+			continue
+		}
+		if m[1] < len(c.Text) && c.Text[m[1]] == '.' {
 			continue
 		}
 		spans = append(spans, docLinkSpan{start: m[0], end: m[1], ref: ref})
@@ -238,11 +307,147 @@ func checkCommentDocLinks(fset *token.FileSet, c *ast.Comment, lines []string, i
 	return v, true
 }
 
+// checkBrokenDocLinks reports bracketed Go doc links in c that do not resolve
+// to a declared symbol or method.
+func checkBrokenDocLinks(
+	fset *token.FileSet,
+	c *ast.Comment,
+	imports map[string]string,
+	importedPkgs map[string]*types.Package,
+	syms pkgSymbols,
+	typesPkg *types.Package,
+) []Violation {
+	if skipDocCommentLine(c.Text) {
+		return nil
+	}
+	var vs []Violation
+	file := pathOf(fset, c.Pos())
+	line := fset.Position(c.Pos()).Line
+
+	for _, m := range bracketRefRe.FindAllStringSubmatchIndex(c.Text, -1) {
+		start, end := m[0], m[1]
+		// Skip Markdown links [Text](url), [Text]: url, [Text][ref], quotes, and URLs.
+		if end < len(c.Text) && (c.Text[end] == '(' || c.Text[end] == ':' || c.Text[end] == '[') {
+			continue
+		}
+		if isInQuotes(c.Text, start) || isInURL(c.Text, start) {
+			continue
+		}
+		ref := c.Text[m[4]:m[5]]
+		parts := strings.Split(ref, ".")
+		switch len(parts) {
+		case 1:
+			// Bare [Symbol]: only check CamelCase identifiers to avoid prose
+			// words ([Note]), acronyms ([RFC]), and type parameters ([T]).
+			sym := parts[0]
+			if !isCamelCase(sym) {
+				continue
+			}
+			if !resolvePackageSym(sym, "", syms, typesPkg) {
+				vs = append(vs, Violation{
+					File:    file,
+					Line:    line,
+					Pos:     c.Pos(),
+					Message: fmt.Sprintf("doc comment link [%s] does not resolve in this package", ref),
+				})
+			}
+		case 2:
+			first, second := parts[0], parts[1]
+			if first[0] >= 'a' && first[0] <= 'z' {
+				if _, ok := imports[first]; !ok {
+					continue
+				}
+				impPkg, ok := importedPkgs[first]
+				if !ok {
+					continue
+				}
+				if !resolveTypesSym(impPkg, second, "") {
+					vs = append(vs, Violation{
+						File:    file,
+						Line:    line,
+						Pos:     c.Pos(),
+						Message: fmt.Sprintf("doc comment link [%s] does not resolve in package %s", ref, first),
+					})
+				}
+			} else if !resolvePackageSym(first, second, syms, typesPkg) {
+				vs = append(vs, Violation{
+					File:    file,
+					Line:    line,
+					Pos:     c.Pos(),
+					Message: fmt.Sprintf("doc comment link [%s] does not resolve in this package", ref),
+				})
+			}
+		case 3:
+			pkgName, typeName, methName := parts[0], parts[1], parts[2]
+			if pkgName[0] < 'a' || pkgName[0] > 'z' {
+				continue
+			}
+			if _, ok := imports[pkgName]; !ok {
+				continue
+			}
+			impPkg, ok := importedPkgs[pkgName]
+			if !ok {
+				continue
+			}
+			if !resolveTypesSym(impPkg, typeName, methName) {
+				vs = append(vs, Violation{
+					File:    file,
+					Line:    line,
+					Pos:     c.Pos(),
+					Message: fmt.Sprintf("doc comment link [%s] does not resolve in package %s", ref, pkgName),
+				})
+			}
+		}
+	}
+	return vs
+}
+
+func resolvePackageSym(name, method string, syms pkgSymbols, typesPkg *types.Package) bool {
+	if typesPkg != nil {
+		return resolveTypesSym(typesPkg, name, method)
+	}
+	if method == "" {
+		_, ok := syms.all[name]
+		return ok
+	}
+	_, ok := syms.methods[name+"."+method]
+	return ok
+}
+
+func resolveTypesSym(pkg *types.Package, name, method string) bool {
+	if pkg == nil {
+		return true
+	}
+	obj := pkg.Scope().Lookup(name)
+	if obj == nil || !obj.Exported() {
+		return false
+	}
+	if method == "" {
+		return true
+	}
+	tn, ok := obj.(*types.TypeName)
+	if !ok {
+		return false
+	}
+	t := tn.Type()
+	if types.NewMethodSet(t).Lookup(pkg, method) != nil {
+		return true
+	}
+	return types.NewMethodSet(types.NewPointer(t)).Lookup(pkg, method) != nil
+}
+
+func skipDocCommentLine(text string) bool {
+	body := strings.TrimPrefix(text, "//")
+	body = strings.TrimPrefix(body, " ")
+	return strings.HasPrefix(body, "\t") || strings.HasPrefix(body, "  ") ||
+		strings.HasPrefix(body, "go:") || strings.HasPrefix(body, "nolint") || strings.HasPrefix(body, "+")
+}
+
 // skipDocLinkMatch reports whether a match at pos in comment should not be
 // flagged because it is already bracketed, quoted, in a URL, chained, or in a
 // Go parameter list.
 func skipDocLinkMatch(comment string, pos int) bool {
-	if isInsideBrackets(comment, pos) || isInQuotes(comment, pos) || isInGoSig(comment, pos) {
+	if isInsideBrackets(comment, pos) || isInQuotes(comment, pos) || isInGoSig(comment, pos) || isInURL(comment, pos) {
 		return true
 	}
 	if pos > 0 {
@@ -251,6 +456,10 @@ func skipDocLinkMatch(comment string, pos int) bool {
 			return true
 		}
 	}
+	return false
+}
+
+func isInURL(comment string, pos int) bool {
 	if i := strings.LastIndex(comment[:pos], "http"); i >= 0 {
 		if strings.HasPrefix(comment[i:], "http://") || strings.HasPrefix(comment[i:], "https://") {
 			if strings.LastIndexAny(comment[:pos], " \t") < i {
@@ -308,8 +517,23 @@ func isInGoSig(s string, pos int) bool {
 	return trimmed != "" && !strings.ContainsAny(trimmed, " \t") && trimmed[0] >= 'a' && trimmed[0] <= 'z'
 }
 
-func collectFileImports(f *ast.File) map[string]struct{} {
-	m := map[string]struct{}{}
+func isCamelCase(s string) bool {
+	upper := 0
+	lower := 0
+	for _, r := range s {
+		switch {
+		case r >= 'A' && r <= 'Z':
+			upper++
+		case r >= 'a' && r <= 'z':
+			lower++
+		}
+	}
+	return upper >= 2 && lower >= 1
+}
+
+// collectFileImports maps each imported package identifier in f to its import path.
+func collectFileImports(f *ast.File) map[string]string {
+	m := map[string]string{}
 	for _, imp := range f.Imports {
 		p := strings.Trim(imp.Path.Value, `"`)
 		var name string
@@ -319,15 +543,11 @@ func collectFileImports(f *ast.File) map[string]struct{} {
 			parts := strings.Split(p, "/")
 			name = parts[len(parts)-1]
 			if len(name) > 1 && name[0] == 'v' && name[1] >= '0' && name[1] <= '9' && len(parts) >= 2 {
-				// Standard-library v2 packages such as encoding/json/v2 have
-				// package name "json". Keep v1/v2 package names only when the
-				// parent is not a versioned module path; in practice, checking
-				// both or preferring the non-vN parent matches stdlib.
 				name = parts[len(parts)-2]
 			}
 		}
 		if name != "_" && name != "." {
-			m[name] = struct{}{}
+			m[name] = p
 		}
 	}
 	return m
