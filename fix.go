@@ -114,16 +114,17 @@ func applyFix(fix *Fix) error {
 	return nil
 }
 
-// Fix is one mechanical reorder of a single file: the lines [Start, End]
-// (1-based, inclusive) are removed, and the comment lines Text are reinserted
-// directly above line DstLine (1-based, in the original file) so they become
-// its doc comment. Text is empty when the fix only removes lines, e.g. the
-// blank lines that detached a doc comment.
+// Fix is one mechanical edit of a single file: the lines [Start, End]
+// (1-based, inclusive) are removed, and the lines Text are reinserted directly
+// above line DstLine (1-based, in the original file) so a moved comment
+// becomes its doc comment. When DstLine is 0, Text replaces [Start, End] in
+// place (or deletes them when Text is empty, e.g. blank lines that detached a
+// doc comment).
 type Fix struct {
 	File       string // absolute path of the file to edit
-	Start, End int    // 1-based inclusive line range to remove
-	Text       string // comment lines to reinsert above DstLine, newline separated; empty to only remove
-	DstLine    int    // 1-based line of the declaration the comment re-attaches to; 0 when Text is empty
+	Start, End int    // 1-based inclusive line range to remove or replace
+	Text       string // replacement or moved lines, newline separated; empty to only remove
+	DstLine    int    // 1-based line the comment re-attaches to; 0 for in-place replace or delete
 }
 
 // LineEdit describes the fix in original file coordinates: the lines [start,
@@ -136,6 +137,9 @@ func (fix *Fix) LineEdit() (start, end int, replacement []string, ok bool) {
 	}
 	if fix.Text == "" {
 		return fix.Start, fix.End, nil, true
+	}
+	if fix.DstLine == 0 {
+		return fix.Start, fix.End, strings.Split(fix.Text, "\n"), true
 	}
 	block := strings.Split(fix.Text, "\n")
 	d0, d1 := fix.Start-1, fix.End // 0-based inclusive remove range

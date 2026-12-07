@@ -7,10 +7,12 @@
 package commentcheck
 
 import (
+	"cmp"
 	"fmt"
 	"go/ast"
 	"go/token"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -60,7 +62,7 @@ func collectPackageMethods(files []*ast.File) map[string]struct{} {
 
 // checkDocLinks reports unlinked pkg.Symbol and Type.Method references in
 // exported doc comments of f.
-func checkDocLinks(fset *token.FileSet, f *ast.File, pkgMethods map[string]struct{}) []Violation {
+func checkDocLinks(fset *token.FileSet, f *ast.File, lines []string, pkgMethods map[string]struct{}) []Violation {
 	imports := collectFileImports(f)
 	if len(imports) == 0 && len(pkgMethods) == 0 {
 		return nil
@@ -76,7 +78,9 @@ func checkDocLinks(fset *token.FileSet, f *ast.File, pkgMethods map[string]struc
 				continue
 			}
 			seen[c] = struct{}{}
-			vs = append(vs, checkCommentDocLinks(fset, c, imports, pkgMethods, self)...)
+			if v, ok := checkCommentDocLinks(fset, c, lines, imports, pkgMethods, self); ok {
+				vs = append(vs, v)
+			}
 		}
 	}
 
@@ -142,18 +146,21 @@ func checkDocLinks(fset *token.FileSet, f *ast.File, pkgMethods map[string]struc
 	return vs
 }
 
-// checkCommentDocLinks scans one // comment line for unlinked symbol references.
-func checkCommentDocLinks(fset *token.FileSet, c *ast.Comment, imports, pkgMethods map[string]struct{}, self string) []Violation {
+type docLinkSpan struct {
+	start, end int
+	ref        string
+}
+
+// checkCommentDocLinks scans one // comment line for unlinked symbol references
+// and returns a single violation with an in-place [Fix] when any are found.
+func checkCommentDocLinks(fset *token.FileSet, c *ast.Comment, lines []string, imports, pkgMethods map[string]struct{}, self string) (Violation, bool) {
 	body := strings.TrimPrefix(c.Text, "//")
 	body = strings.TrimPrefix(body, " ")
 	if strings.HasPrefix(body, "\t") || strings.HasPrefix(body, "  ") ||
 		strings.HasPrefix(body, "go:") || strings.HasPrefix(body, "nolint") || strings.HasPrefix(body, "+") {
-		return nil
+		return Violation{}, false
 	}
-	var vs []Violation
-	file := pathOf(fset, c.Pos())
-	line := fset.Position(c.Pos()).Line
-
+	var spans []docLinkSpan
 	for _, m := range qualSymRe.FindAllStringSubmatchIndex(c.Text, -1) {
 		pkg := c.Text[m[2]:m[3]]
 		sym := c.Text[m[4]:m[5]]
@@ -163,13 +170,7 @@ func checkCommentDocLinks(fset *token.FileSet, c *ast.Comment, imports, pkgMetho
 		if skipDocLinkMatch(c.Text, m[0]) {
 			continue
 		}
-		ref := pkg + "." + sym
-		vs = append(vs, Violation{
-			File:    file,
-			Line:    line,
-			Pos:     c.Pos(),
-			Message: fmt.Sprintf("doc comment references %s without Go doc link syntax; write [%s]", ref, ref),
-		})
+		spans = append(spans, docLinkSpan{start: m[0], end: m[1], ref: pkg + "." + sym})
 	}
 	for _, m := range typeMethRe.FindAllStringSubmatchIndex(c.Text, -1) {
 		ref := c.Text[m[0]:m[1]]
@@ -182,14 +183,59 @@ func checkCommentDocLinks(fset *token.FileSet, c *ast.Comment, imports, pkgMetho
 		if skipDocLinkMatch(c.Text, m[0]) {
 			continue
 		}
-		vs = append(vs, Violation{
-			File:    file,
-			Line:    line,
-			Pos:     c.Pos(),
-			Message: fmt.Sprintf("doc comment references %s without Go doc link syntax; write [%s]", ref, ref),
-		})
+		spans = append(spans, docLinkSpan{start: m[0], end: m[1], ref: ref})
 	}
-	return vs
+	if len(spans) == 0 {
+		return Violation{}, false
+	}
+	slices.SortFunc(spans, func(a, b docLinkSpan) int {
+		return cmp.Compare(a.start, b.start)
+	})
+	// Drop any overlapping span (e.g. pkg.Type.Method matched twice).
+	filtered := spans[:0]
+	for _, s := range spans {
+		if len(filtered) > 0 && s.start < filtered[len(filtered)-1].end {
+			continue
+		}
+		filtered = append(filtered, s)
+	}
+	spans = filtered
+
+	var rewritten strings.Builder
+	last := 0
+	refs := make([]string, 0, len(spans))
+	bracketed := make([]string, 0, len(spans))
+	for _, s := range spans {
+		rewritten.WriteString(c.Text[last:s.start])
+		rewritten.WriteByte('[')
+		rewritten.WriteString(s.ref)
+		rewritten.WriteByte(']')
+		last = s.end
+		refs = append(refs, s.ref)
+		bracketed = append(bracketed, "["+s.ref+"]")
+	}
+	rewritten.WriteString(c.Text[last:])
+
+	file := pathOf(fset, c.Pos())
+	line := fset.Position(c.Pos()).Line
+	v := Violation{
+		File:    file,
+		Line:    line,
+		Pos:     c.Pos(),
+		Message: fmt.Sprintf("doc comment references %s without Go doc link syntax; write %s", strings.Join(refs, ", "), strings.Join(bracketed, ", ")),
+	}
+	if line >= 1 && line <= len(lines) {
+		origLine := lines[line-1]
+		if idx := strings.Index(origLine, c.Text); idx >= 0 {
+			v.Fix = &Fix{
+				File:  file,
+				Start: line,
+				End:   line,
+				Text:  origLine[:idx] + rewritten.String() + origLine[idx+len(c.Text):],
+			}
+		}
+	}
+	return v, true
 }
 
 // skipDocLinkMatch reports whether a match at pos in comment should not be

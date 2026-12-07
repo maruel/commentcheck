@@ -73,6 +73,17 @@ func TestFixPackage(t *testing.T) {
 			t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 		}
 	})
+	t.Run("fixes doc links in place", func(t *testing.T) {
+		src := "package p\n\nimport \"io\"\n\n// Foo implements io.Reader and calls Foo.Bar.\ntype Foo struct{}\n\n// Bar does work.\nfunc (f *Foo) Bar() {}\n"
+		pkg := writeModule(t, map[string]string{"a.go": src})
+		if _, err := FixPackage(pkg); err != nil {
+			t.Fatal(err)
+		}
+		want := "package p\n\nimport \"io\"\n\n// Foo implements [io.Reader] and calls [Foo.Bar].\ntype Foo struct{}\n\n// Bar does work.\nfunc (f *Foo) Bar() {}\n"
+		if got := fileOf(t, pkg, "a.go"); got != want {
+			t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+		}
+	})
 	t.Run("fixes across files", func(t *testing.T) {
 		pkg := writeModule(t, map[string]string{
 			"a.go": "package p\n\n// Foo does X.\n\nfunc Foo() {}\n",

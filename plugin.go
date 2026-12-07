@@ -72,8 +72,12 @@ func pluginRun(pass *analysis.Pass) (any, error) {
 		// edits for `golangci-lint run --fix`.
 		if v.Fix != nil {
 			if edits, ok := suggestedEdits(pass.Fset, v); ok {
+				msg := "Re-attach or move the comment to satisfy commentcheck"
+				if v.Fix.DstLine == 0 && v.Fix.Text != "" {
+					msg = "Use Go doc link syntax in the comment"
+				}
 				diag.SuggestedFixes = []analysis.SuggestedFix{
-					{Message: "Re-attach or move the comment to satisfy commentcheck", TextEdits: edits},
+					{Message: msg, TextEdits: edits},
 				}
 			}
 		}

@@ -42,12 +42,16 @@ func checkFile(fset *token.FileSet, f *ast.File, test bool, pkgMethods map[strin
 			docComments[d.doc] = struct{}{}
 		}
 	}
+	lines, err := readLines(pathOf(fset, f.Pos()))
+	if err != nil {
+		lines = nil
+	}
 	var violations []Violation
 	if !test {
 		violations = append(violations, checkExportedDocs(fset, decls)...)
-		violations = append(violations, checkDocLinks(fset, f, pkgMethods)...)
+		violations = append(violations, checkDocLinks(fset, f, lines, pkgMethods)...)
 	}
-	violations = append(violations, checkDetachedComments(fset, f, docComments, declNames, decls)...)
+	violations = append(violations, checkDetachedComments(fset, f, lines, docComments, declNames, decls)...)
 	return violations
 }
 
@@ -89,11 +93,7 @@ func checkExportedDocs(fset *token.FileSet, decls []declName) []Violation {
 // detached the doc comment and the fix removes them. Otherwise the comment
 // names another declaration, and the fix moves the comment above the first
 // same-named declaration that has no doc comment, if any.
-func checkDetachedComments(fset *token.FileSet, f *ast.File, docComments map[*ast.CommentGroup]struct{}, declNames map[string]struct{}, decls []declName) []Violation {
-	lines, err := readLines(pathOf(fset, f.Pos()))
-	if err != nil {
-		lines = nil
-	}
+func checkDetachedComments(fset *token.FileSet, f *ast.File, lines []string, docComments map[*ast.CommentGroup]struct{}, declNames map[string]struct{}, decls []declName) []Violation {
 	var vs []Violation
 	for _, group := range f.Comments {
 		if _, ok := docComments[group]; ok {

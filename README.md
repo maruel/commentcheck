@@ -19,10 +19,11 @@ that look like they belong to a declaration in the same file:
 - Comments starting with a directive (`//go:…`, `//+build`) are ignored, as
   are generated files.
 
-Every detached-comment violation comes with a mechanical fix, so the comments
-can be re-attached or relocated automatically: moved comments keep their exact
-lines, blank line padding is preserved, and edited files are rewritten gofmt
-clean or not at all. Missing or misnamed doc comments are report-only.
+Every detached-comment and doc-link violation comes with a mechanical fix, so
+comments are re-attached, relocated, or bracketed automatically: moved comments
+keep their exact lines, blank line padding is preserved, and edited files are
+rewritten gofmt clean or not at all. Missing or misnamed doc comments are
+report-only.
 
 ## Command line
 
