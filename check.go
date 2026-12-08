@@ -11,10 +11,13 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
 )
+
+var docTodoRe = regexp.MustCompile(`\b(TODO|FIXME|XXX|HACK)\b`)
 
 // Violation is one comment violation. Fix is nil when no automatic reorder is
 // known, e.g. for a missing doc comment.
@@ -50,6 +53,7 @@ func checkFile(fset *token.FileSet, f *ast.File, test bool, syms pkgSymbols, typ
 	var violations []Violation
 	if !test {
 		violations = append(violations, checkExportedDocs(fset, decls)...)
+		violations = append(violations, checkExportedDocTodos(fset, f)...)
 		violations = append(violations, checkDocLinks(fset, f, lines, syms, typesPkg)...)
 	}
 	violations = append(violations, checkDetachedComments(fset, f, lines, docComments, declNames, decls)...)
@@ -86,6 +90,69 @@ func checkExportedDocs(fset *token.FileSet, decls []declName) []Violation {
 		}
 	}
 	return vs
+}
+
+// checkExportedDocTodos reports maintenance markers (TODO, FIXME, XXX, HACK)
+// inside exported doc comments so they do not leak into generated API
+// documentation.
+func checkExportedDocTodos(fset *token.FileSet, f *ast.File) []Violation {
+	var vs []Violation
+	seen := map[*ast.Comment]struct{}{}
+	for cg := range exportedDocGroups(f) {
+		for _, c := range cg.List {
+			if _, ok := seen[c]; ok {
+				continue
+			}
+			seen[c] = struct{}{}
+			if strings.HasPrefix(c.Text, "//") {
+				if skipDocCommentLine(c.Text) {
+					continue
+				}
+				if marker, ok := findDocTodoMarker(c.Text); ok {
+					pos := fset.Position(c.Pos())
+					vs = append(vs, Violation{
+						File:    pathOf(fset, c.Pos()),
+						Line:    pos.Line,
+						Pos:     c.Pos(),
+						Message: fmt.Sprintf("exported doc comment contains %s marker; move it out of the doc comment", marker),
+					})
+				}
+				continue
+			}
+			if after, ok := strings.CutPrefix(c.Text, "/*"); ok {
+				body := strings.TrimSuffix(after, "*/")
+				base := fset.Position(c.Pos()).Line
+				file := pathOf(fset, c.Pos())
+				i := 0
+				for line := range strings.SplitSeq(body, "\n") {
+					if !strings.HasPrefix(line, "\t") && !strings.HasPrefix(line, "  ") {
+						if marker, ok := findDocTodoMarker(line); ok {
+							vs = append(vs, Violation{
+								File:    file,
+								Line:    base + i,
+								Pos:     c.Pos(),
+								Message: fmt.Sprintf("exported doc comment contains %s marker; move it out of the doc comment", marker),
+							})
+						}
+					}
+					i++
+				}
+			}
+		}
+	}
+	return vs
+}
+
+// findDocTodoMarker returns the first maintenance marker in text that is not
+// inside quotes or a URL.
+func findDocTodoMarker(text string) (string, bool) {
+	for _, m := range docTodoRe.FindAllStringSubmatchIndex(text, -1) {
+		if isInQuotes(text, m[0]) || isInURL(text, m[0]) {
+			continue
+		}
+		return text[m[2]:m[3]], true
+	}
+	return "", false
 }
 
 // checkDetachedComments reports each comment group that names a declaration

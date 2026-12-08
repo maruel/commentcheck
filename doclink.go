@@ -12,6 +12,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"iter"
 	"regexp"
 	"slices"
 	"strings"
@@ -129,77 +130,144 @@ func checkDocLinks(fset *token.FileSet, f *ast.File, lines []string, syms pkgSym
 		}
 	}
 
-	checkGroup(f.Doc, "")
-	for _, decl := range f.Decls {
-		switch d := decl.(type) {
-		case *ast.FuncDecl:
-			if !ast.IsExported(d.Name.Name) {
-				continue
-			}
-			self := d.Name.Name
-			if d.Recv != nil && len(d.Recv.List) != 0 {
-				recv := receiverTypeName(d.Recv.List[0].Type)
-				if !ast.IsExported(recv) {
+	for cg, self := range exportedDocGroups(f) {
+		checkGroup(cg, self)
+	}
+	return vs
+}
+
+// exportedDocGroups yields each comment group rendered in Go documentation for
+// exported declarations in f, paired with the owning symbol name.
+func exportedDocGroups(f *ast.File) iter.Seq2[*ast.CommentGroup, string] {
+	return func(yield func(*ast.CommentGroup, string) bool) {
+		if f.Doc != nil && !yield(f.Doc, "") {
+			return
+		}
+		for _, decl := range f.Decls {
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				if !ast.IsExported(d.Name.Name) {
 					continue
 				}
-				self = recv + "." + d.Name.Name
-			}
-			checkGroup(d.Doc, self)
-		case *ast.GenDecl:
-			exported := false
-			selfDecl := ""
-			for _, spec := range d.Specs {
-				switch s := spec.(type) {
-				case *ast.TypeSpec:
-					if !ast.IsExported(s.Name.Name) {
+				self := d.Name.Name
+				if d.Recv != nil && len(d.Recv.List) != 0 {
+					recv := receiverTypeName(d.Recv.List[0].Type)
+					if !ast.IsExported(recv) {
 						continue
 					}
-					exported = true
-					if len(d.Specs) == 1 {
-						selfDecl = s.Name.Name
-					}
-					checkGroup(s.Doc, s.Name.Name)
-					checkGroup(s.Comment, s.Name.Name)
-					if st, ok := s.Type.(*ast.StructType); ok && st.Fields != nil {
-						for _, field := range st.Fields.List {
-							fSelf := s.Name.Name
-							if len(field.Names) == 1 {
-								fSelf = field.Names[0].Name
-							}
-							checkGroup(field.Doc, fSelf)
-							checkGroup(field.Comment, fSelf)
+					self = recv + "." + d.Name.Name
+				}
+				if d.Doc != nil && !yield(d.Doc, self) {
+					return
+				}
+			case *ast.GenDecl:
+				exported := false
+				selfDecl := ""
+				for _, spec := range d.Specs {
+					switch s := spec.(type) {
+					case *ast.TypeSpec:
+						if !ast.IsExported(s.Name.Name) {
+							continue
 						}
-					}
-					if it, ok := s.Type.(*ast.InterfaceType); ok && it.Methods != nil {
-						for _, m := range it.Methods.List {
-							mSelf := s.Name.Name
-							if len(m.Names) == 1 {
-								mSelf = s.Name.Name + "." + m.Names[0].Name
-							}
-							checkGroup(m.Doc, mSelf)
-							checkGroup(m.Comment, mSelf)
+						exported = true
+						if len(d.Specs) == 1 {
+							selfDecl = s.Name.Name
 						}
-					}
-				case *ast.ValueSpec:
-					for _, name := range s.Names {
-						if ast.IsExported(name.Name) {
-							exported = true
-							if len(d.Specs) == 1 {
-								selfDecl = name.Name
+						if s.Doc != nil && !yield(s.Doc, s.Name.Name) {
+							return
+						}
+						if s.Comment != nil && !yield(s.Comment, s.Name.Name) {
+							return
+						}
+						if st, ok := s.Type.(*ast.StructType); ok && st.Fields != nil {
+							for _, field := range st.Fields.List {
+								if !isExportedField(field) {
+									continue
+								}
+								fSelf := s.Name.Name
+								if len(field.Names) == 1 {
+									fSelf = field.Names[0].Name
+								}
+								if field.Doc != nil && !yield(field.Doc, fSelf) {
+									return
+								}
+								if field.Comment != nil && !yield(field.Comment, fSelf) {
+									return
+								}
 							}
-							checkGroup(s.Doc, name.Name)
-							checkGroup(s.Comment, name.Name)
-							break
+						}
+						if it, ok := s.Type.(*ast.InterfaceType); ok && it.Methods != nil {
+							for _, m := range it.Methods.List {
+								if !isExportedField(m) {
+									continue
+								}
+								mSelf := s.Name.Name
+								if len(m.Names) == 1 {
+									mSelf = s.Name.Name + "." + m.Names[0].Name
+								}
+								if m.Doc != nil && !yield(m.Doc, mSelf) {
+									return
+								}
+								if m.Comment != nil && !yield(m.Comment, mSelf) {
+									return
+								}
+							}
+						}
+					case *ast.ValueSpec:
+						for _, name := range s.Names {
+							if ast.IsExported(name.Name) {
+								exported = true
+								if len(d.Specs) == 1 {
+									selfDecl = name.Name
+								}
+								if s.Doc != nil && !yield(s.Doc, name.Name) {
+									return
+								}
+								if s.Comment != nil && !yield(s.Comment, name.Name) {
+									return
+								}
+								break
+							}
 						}
 					}
 				}
-			}
-			if exported {
-				checkGroup(d.Doc, selfDecl)
+				if exported && d.Doc != nil && !yield(d.Doc, selfDecl) {
+					return
+				}
 			}
 		}
 	}
-	return vs
+}
+
+// isExportedField reports whether a struct field or interface method/embedded
+// type is exported and therefore rendered by go doc.
+func isExportedField(f *ast.Field) bool {
+	if len(f.Names) == 0 {
+		return ast.IsExported(embeddedTypeName(f.Type))
+	}
+	for _, n := range f.Names {
+		if ast.IsExported(n.Name) {
+			return true
+		}
+	}
+	return false
+}
+
+// embeddedTypeName returns the identifier name of an embedded field type,
+// unwrapping pointers, type arguments, and package selectors.
+func embeddedTypeName(expr ast.Expr) string {
+	switch expr := expr.(type) {
+	case *ast.SelectorExpr:
+		return expr.Sel.Name
+	case *ast.StarExpr:
+		return embeddedTypeName(expr.X)
+	case *ast.IndexExpr:
+		return embeddedTypeName(expr.X)
+	case *ast.IndexListExpr:
+		return embeddedTypeName(expr.X)
+	default:
+		return receiverTypeName(expr)
+	}
 }
 
 type docLinkSpan struct {

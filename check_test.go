@@ -195,6 +195,30 @@ type Foo struct{}
 func (f *Foo) Bar() {}
 `,
 			}},
+			{"maintenance markers outside exported doc prose are allowed", map[string]string{
+				"a.go": `package p
+
+// TODO: Detached comment above doc comment.
+
+// Foo handles "TODO" items and https://example.com/TODO links.
+//
+//	// TODO: example code block.
+//
+// BUG(user): Known issue.
+// A lowercase todo or hack in prose is fine.
+type Foo struct {
+	hidden int // TODO: unexported field is hidden from go doc.
+}
+
+// Bar does work.
+func (f *Foo) Bar() {
+	// TODO: inside function body.
+}
+
+// TODO: on unexported decl.
+func helper() {}
+`,
+			}},
 		}
 		for _, c := range cases {
 			t.Run(c.name, func(t *testing.T) {
@@ -290,6 +314,37 @@ func (f *Foo) Bar() {}
 				[]string{
 					"a.go:3: doc comment link [MissingSym] does not resolve in this package",
 					"a.go:3: doc comment link [Foo.NoSuchMethod] does not resolve in this package",
+				},
+			},
+			{
+				"maintenance markers in exported doc comments",
+				map[string]string{"a.go": `// Package p does stuff.
+// TODO: finish package doc.
+package p
+
+// Foo is a type.
+//
+// TODO: first item.
+// FIXME: second item.
+type Foo struct {
+	// XXX: field doc.
+	A int
+	B int // HACK: inline field comment.
+}
+
+/*
+Bar does work.
+TODO: block comment marker.
+*/
+func Bar() {}
+`},
+				[]string{
+					"a.go:2: exported doc comment contains TODO marker; move it out of the doc comment",
+					"a.go:7: exported doc comment contains TODO marker; move it out of the doc comment",
+					"a.go:8: exported doc comment contains FIXME marker; move it out of the doc comment",
+					"a.go:10: exported doc comment contains XXX marker; move it out of the doc comment",
+					"a.go:12: exported doc comment contains HACK marker; move it out of the doc comment",
+					"a.go:17: exported doc comment contains TODO marker; move it out of the doc comment",
 				},
 			},
 		}

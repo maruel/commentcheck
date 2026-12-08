@@ -19,14 +19,19 @@ that look like they belong to a declaration in the same file:
   symbol or method are reported too (imported packages are verified when type
   information is loaded, such as in the golangci-lint plugin). Code blocks,
   URLs, quoted strings, Markdown links, and parameter lists are ignored.
+- Exported doc comments must not contain maintenance markers (`TODO`, `FIXME`,
+  `XXX`, `HACK`), which leak into generated Go documentation and reflow into
+  prose. Move them into a detached comment block above the doc comment or into
+  a function body. Code blocks, quoted strings, URLs, and `BUG(uid):` notes are
+  ignored.
 - Comments starting with a directive (`//go:…`, `//+build`) are ignored, as
   are generated files.
 
 Every detached-comment and doc-link violation comes with a mechanical fix, so
 comments are re-attached, relocated, or bracketed automatically: moved comments
 keep their exact lines, blank line padding is preserved, and edited files are
-rewritten gofmt clean or not at all. Missing or misnamed doc comments are
-report-only.
+rewritten gofmt clean or not at all. Missing, misnamed, and TODO-bearing doc
+comments are report-only.
 
 ## Command line
 
