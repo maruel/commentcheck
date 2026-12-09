@@ -14,7 +14,8 @@ package commentcheck
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -52,7 +53,7 @@ func ListPackages(patterns []string) ([]Package, error) {
 	if err != nil {
 		return nil, fmt.Errorf("go %s: %w\n%s", strings.Join(args, " "), err, bytes.TrimSpace(stderr.Bytes()))
 	}
-	dec := json.NewDecoder(bytes.NewReader(out))
+	dec := jsontext.NewDecoder(bytes.NewReader(out))
 	var pkgs []Package
 	for {
 		var raw struct {
@@ -60,7 +61,7 @@ func ListPackages(patterns []string) ([]Package, error) {
 
 			Error *struct{ Err string }
 		}
-		if err := dec.Decode(&raw); err != nil { //nolint:musttag // go list emits exported Go field names.
+		if err := json.UnmarshalDecode(dec, &raw); err != nil {
 			if errors.Is(err, io.EOF) {
 				break
 			}
