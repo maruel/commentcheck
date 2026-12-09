@@ -1,9 +1,8 @@
-# Static analysis linter rules and enabled checks for the Go codebase.
-
+# Static analysis and formatting rules for the Go code.
 version: "2"
 run:
-  tests: true
   allow-parallel-runners: true
+  tests: true
 linters:
   enable:
     - asasalint
@@ -55,6 +54,7 @@ linters:
     - noctx
     - nolintlint
     - nosprintfhostport
+    - paralleltest
     - perfsprint
     - prealloc
     - predeclared
@@ -72,12 +72,6 @@ linters:
     - wastedassign
     - whitespace
   settings:
-    gosec:
-      excludes:
-        - G204 # Subprocess with variable: patterns come from the command line, paths from go list.
-        - G304 # File inclusion via variable: the files are the package's own sources.
-    exhaustive:
-      default-signifies-exhaustive: true
     custom:
       commentcheck:
         type: module
@@ -85,9 +79,28 @@ linters:
         settings: {}
       idiomcheck:
         type: module
-        description: Owner Go idioms; no t.Helper, map[T]bool sets, test defer, unbubbled test sleep, or method-named top-level tests.
+        description: Owner Go idioms for test helpers, sets, test defers and sleeps, method tests, typed constants and test logs.
         settings: {}
       methodfilecheck:
         type: module
         description: Methods must be declared in the same file as their receiver type, in one contiguous block.
         settings: {}
+    exhaustive:
+      default-signifies-exhaustive: true
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - style
+        - performance
+    gosec:
+      excludes:
+        - G204
+        - G304
+    revive:
+      rules:
+        - name: exported
+          disabled: false
+formatters:
+  enable:
+    - gofmt
+    - goimports

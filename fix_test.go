@@ -14,7 +14,7 @@ import (
 )
 
 // fileOf reads a file of the package written by writeModule.
-func fileOf(t *testing.T, pkg Package, name string) string {
+func fileOf(t *testing.T, pkg *Package, name string) string {
 	src, err := os.ReadFile(filepath.Join(pkg.Dir, name))
 	if err != nil {
 		t.Fatal(err)
@@ -23,7 +23,9 @@ func fileOf(t *testing.T, pkg Package, name string) string {
 }
 
 func TestFixPackage(t *testing.T) {
+	t.Parallel()
 	t.Run("valid", func(t *testing.T) {
+		t.Parallel()
 		src := "package p\n\n// Foo does X.\nfunc Foo() {}\n"
 		pkg := writeModule(t, map[string]string{"a.go": src})
 		if _, err := FixPackage(pkg); err != nil {
@@ -34,6 +36,7 @@ func TestFixPackage(t *testing.T) {
 		}
 	})
 	t.Run("detach", func(t *testing.T) {
+		t.Parallel()
 		pkg := writeModule(t, map[string]string{"a.go": "package p\n\n// Foo does X.\n\nfunc Foo() {}\n"})
 		if _, err := FixPackage(pkg); err != nil {
 			t.Fatal(err)
@@ -44,6 +47,7 @@ func TestFixPackage(t *testing.T) {
 		}
 	})
 	t.Run("two detached comments in one file", func(t *testing.T) {
+		t.Parallel()
 		pkg := writeModule(t, map[string]string{"a.go": "package p\n\n// Foo does X.\n\nfunc Foo() {}\n\n// Bar does Y.\n\nfunc Bar() {}\n"})
 		if _, err := FixPackage(pkg); err != nil {
 			t.Fatal(err)
@@ -54,6 +58,7 @@ func TestFixPackage(t *testing.T) {
 		}
 	})
 	t.Run("move", func(t *testing.T) {
+		t.Parallel()
 		pkg := writeModule(t, map[string]string{"a.go": "package p\n\n// Bar does Y.\n\nfunc foo() {}\n\nfunc Bar() {}\n"})
 		if _, err := FixPackage(pkg); err != nil {
 			t.Fatal(err)
@@ -64,6 +69,7 @@ func TestFixPackage(t *testing.T) {
 		}
 	})
 	t.Run("move pads the comment above its target", func(t *testing.T) {
+		t.Parallel()
 		pkg := writeModule(t, map[string]string{"a.go": "package p\n\n// Bar does Y.\n\nfunc foo() {}\n\nvar x = 1\nfunc Bar() {}\n"})
 		if _, err := FixPackage(pkg); err != nil {
 			t.Fatal(err)
@@ -74,6 +80,7 @@ func TestFixPackage(t *testing.T) {
 		}
 	})
 	t.Run("fixes doc links in place", func(t *testing.T) {
+		t.Parallel()
 		src := "package p\n\nimport \"io\"\n\n// Foo implements io.Reader and calls Foo.Bar.\ntype Foo struct{}\n\n// Bar does work.\nfunc (f *Foo) Bar() {}\n"
 		pkg := writeModule(t, map[string]string{"a.go": src})
 		if _, err := FixPackage(pkg); err != nil {
@@ -85,6 +92,7 @@ func TestFixPackage(t *testing.T) {
 		}
 	})
 	t.Run("fixes across files", func(t *testing.T) {
+		t.Parallel()
 		pkg := writeModule(t, map[string]string{
 			"a.go": "package p\n\n// Foo does X.\n\nfunc Foo() {}\n",
 			"b.go": "package p\n\n// Bar does Y.\n\nfunc Bar() {}\n",
@@ -100,6 +108,7 @@ func TestFixPackage(t *testing.T) {
 		}
 	})
 	t.Run("unfixable violations are reported", func(t *testing.T) {
+		t.Parallel()
 		pkg := writeModule(t, map[string]string{"a.go": "package p\n\nfunc Foo() {}\n"})
 		vs, err := FixPackage(pkg)
 		if err == nil || !strings.Contains(err.Error(), "no fix can be applied") {
@@ -113,6 +122,7 @@ func TestFixPackage(t *testing.T) {
 		}
 	})
 	t.Run("fixable violations are fixed before reporting the rest", func(t *testing.T) {
+		t.Parallel()
 		pkg := writeModule(t, map[string]string{"a.go": "package p\n\n// Foo does X.\n\nfunc Foo() {}\n\nfunc Bar() {}\n"})
 		vs, err := FixPackage(pkg)
 		if err == nil || !strings.Contains(err.Error(), "no fix can be applied") {
@@ -127,6 +137,7 @@ func TestFixPackage(t *testing.T) {
 		}
 	})
 	t.Run("detached comment in a test file", func(t *testing.T) {
+		t.Parallel()
 		pkg := writeModule(t, map[string]string{
 			"a.go":        "package p\n\n// Foo does X.\nfunc Foo() {}\n",
 			"a_test.go":   "package p\n\nfunc TestFoo(t *T) {}\n",
@@ -142,7 +153,9 @@ func TestFixPackage(t *testing.T) {
 }
 
 func TestFix(t *testing.T) {
+	t.Parallel()
 	t.Run("Contents", func(t *testing.T) {
+		t.Parallel()
 		dir := t.TempDir()
 		path := filepath.Join(dir, "a.go")
 		src := "package p\n\n// Foo does X.\n\nfunc Foo() {}\n"
@@ -176,6 +189,7 @@ func TestFix(t *testing.T) {
 }
 
 func TestFixKeepsPermissions(t *testing.T) {
+	t.Parallel()
 	pkg := writeModule(t, map[string]string{"a.go": "package p\n\n// Foo does X.\n\nfunc Foo() {}\n"})
 	path := filepath.Join(pkg.Dir, "a.go")
 	if err := os.Chmod(path, 0o755); err != nil { //nolint:gosec // testing that non-default permissions survive the fix

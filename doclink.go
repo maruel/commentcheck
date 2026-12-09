@@ -215,19 +215,20 @@ func exportedDocGroups(f *ast.File) iter.Seq2[*ast.CommentGroup, string] {
 						}
 					case *ast.ValueSpec:
 						for _, name := range s.Names {
-							if ast.IsExported(name.Name) {
-								exported = true
-								if len(d.Specs) == 1 {
-									selfDecl = name.Name
-								}
-								if s.Doc != nil && !yield(s.Doc, name.Name) {
-									return
-								}
-								if s.Comment != nil && !yield(s.Comment, name.Name) {
-									return
-								}
-								break
+							if !ast.IsExported(name.Name) {
+								continue
 							}
+							exported = true
+							if len(d.Specs) == 1 {
+								selfDecl = name.Name
+							}
+							if s.Doc != nil && !yield(s.Doc, name.Name) {
+								return
+							}
+							if s.Comment != nil && !yield(s.Comment, name.Name) {
+								return
+							}
+							break
 						}
 					}
 				}
@@ -578,7 +579,7 @@ func isInGoSig(s string, pos int) bool {
 		return false
 	}
 	before := strings.TrimRight(s[open+1:pos], "*[]")
-	if len(before) == 0 || before[len(before)-1] != ' ' {
+	if before == "" || before[len(before)-1] != ' ' {
 		return false
 	}
 	trimmed := strings.TrimSpace(before)

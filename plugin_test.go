@@ -23,6 +23,7 @@ import (
 )
 
 func TestRegistered(t *testing.T) {
+	t.Parallel()
 	newPlugin, err := register.GetPlugin("commentcheck")
 	if err != nil {
 		t.Fatal(err)
@@ -75,6 +76,7 @@ func write(t *testing.T, path, src string) {
 }
 
 func TestSuggestedEdits(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		src  string
@@ -84,6 +86,7 @@ func TestSuggestedEdits(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			path := filepath.Join(dir, "a.go")
 			write(t, path, c.src)
@@ -137,6 +140,7 @@ func TestSuggestedEdits(t *testing.T) {
 }
 
 func TestRunReports(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	src := "package p\n\n// Bar does Y.\n\nfunc foo() {}\n\nfunc Bar() {}\n"
 	path := filepath.Join(dir, "a.go")

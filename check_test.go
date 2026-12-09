@@ -8,6 +8,7 @@ package commentcheck
 
 import (
 	"go/ast"
+	"go/build"
 	"go/importer"
 	"go/parser"
 	"go/token"
@@ -20,11 +21,10 @@ import (
 	"testing"
 )
 
-// writeModule writes a one-package module, changes into it, and returns its
-// Package.
-func writeModule(t *testing.T, files map[string]string) Package {
+// writeModule writes a one-package module and returns its Package. go/build
+// selects its files the way go list does, without a working directory.
+func writeModule(t *testing.T, files map[string]string) *Package {
 	dir := t.TempDir()
-	t.Chdir(dir)
 	all := map[string]string{"go.mod": "module p\n\ngo 1.27\n"}
 	maps.Copy(all, files)
 	for name, src := range all {
@@ -36,14 +36,11 @@ func writeModule(t *testing.T, files map[string]string) Package {
 			t.Fatal(err)
 		}
 	}
-	pkgs, err := ListPackages([]string{"./..."})
+	bp, err := build.ImportDir(dir, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pkgs) != 1 {
-		t.Fatalf("got %d packages: %v", len(pkgs), pkgs)
-	}
-	return pkgs[0]
+	return &Package{ImportPath: "p", Dir: dir, GoFiles: bp.GoFiles, CgoFiles: bp.CgoFiles, TestGoFiles: bp.TestGoFiles, XTestGoFiles: bp.XTestGoFiles}
 }
 
 // runCheck returns the violation messages for the files, with absolute paths
@@ -62,7 +59,9 @@ func runCheck(t *testing.T, files map[string]string) []string {
 }
 
 func TestCheck(t *testing.T) {
+	t.Parallel()
 	t.Run("valid", func(t *testing.T) {
+		t.Parallel()
 		cases := []struct {
 			name  string
 			files map[string]string
@@ -222,6 +221,7 @@ func helper() {}
 		}
 		for _, c := range cases {
 			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
 				if got := runCheck(t, c.files); len(got) != 0 {
 					t.Fatalf("got violations:\n%s", strings.Join(got, "\n"))
 				}
@@ -229,6 +229,7 @@ func helper() {}
 		}
 	})
 	t.Run("error", func(t *testing.T) {
+		t.Parallel()
 		cases := []struct {
 			name  string
 			files map[string]string
@@ -350,6 +351,7 @@ func Bar() {}
 		}
 		for _, c := range cases {
 			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
 				got := runCheck(t, c.files)
 				if len(got) != len(c.want) {
 					t.Fatalf("got %v, want %v", got, c.want)
@@ -365,7 +367,9 @@ func Bar() {}
 }
 
 func TestCheckFixes(t *testing.T) {
+	t.Parallel()
 	t.Run("detach fix removes the blank lines", func(t *testing.T) {
+		t.Parallel()
 		pkg := writeModule(t, map[string]string{"a.go": "package p\n\n// Foo does X.\n\nfunc Foo() {}\n"})
 		vs, err := Check(pkg)
 		if err != nil || len(vs) != 2 {
@@ -380,6 +384,7 @@ func TestCheckFixes(t *testing.T) {
 		}
 	})
 	t.Run("move fix relocates the comment", func(t *testing.T) {
+		t.Parallel()
 		pkg := writeModule(t, map[string]string{"a.go": "package p\n\n// Bar does Y.\n\nfunc Foo() {}\n\nfunc Bar() {}\n"})
 		vs, err := Check(pkg)
 		if err != nil || len(vs) != 3 {
@@ -394,6 +399,7 @@ func TestCheckFixes(t *testing.T) {
 		}
 	})
 	t.Run("no fix when the target is documented", func(t *testing.T) {
+		t.Parallel()
 		pkg := writeModule(t, map[string]string{"a.go": "package p\n\n// Bar does Y.\n\nfunc Foo() {}\n\n// Bar does something else.\nfunc Bar() {}\n"})
 		vs, err := Check(pkg)
 		if err != nil || len(vs) != 2 {
@@ -404,6 +410,7 @@ func TestCheckFixes(t *testing.T) {
 		}
 	})
 	t.Run("no fix for missing doc comments", func(t *testing.T) {
+		t.Parallel()
 		pkg := writeModule(t, map[string]string{"a.go": "package p\n\nfunc Foo() {}\n"})
 		vs, err := Check(pkg)
 		if err != nil || len(vs) != 1 {
@@ -414,6 +421,7 @@ func TestCheckFixes(t *testing.T) {
 		}
 	})
 	t.Run("violations are sorted by file then line", func(t *testing.T) {
+		t.Parallel()
 		pkg := writeModule(t, map[string]string{
 			"a.go": "package p\n\nfunc Zed() {}\n\nfunc Abc() {}\n",
 			"b.go": "package p\n\nfunc A() {}\n",
@@ -427,6 +435,7 @@ func TestCheckFixes(t *testing.T) {
 		}
 	})
 	t.Run("xtest files are checked", func(t *testing.T) {
+		t.Parallel()
 		got := runCheck(t, map[string]string{
 			"a.go":        "package p\n\n// Foo does X.\nfunc Foo() {}\n",
 			"a_x_test.go": "package p_test\n\n// Bar does Y.\n\nfunc Bar() {}\n",
@@ -439,6 +448,7 @@ func TestCheckFixes(t *testing.T) {
 }
 
 func TestCheckTypes(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "a.go")
 	src := `package p

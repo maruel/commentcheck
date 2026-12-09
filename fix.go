@@ -29,7 +29,7 @@ const maxFixPasses = 128
 // progress, e.g. for missing doc comments, which have no mechanical fix. Each
 // moved comment keeps its exact lines, and the edited files are rewritten
 // gofmt clean or not at all.
-func FixPackage(pkg Package) ([]Violation, error) {
+func FixPackage(pkg *Package) ([]Violation, error) {
 	var touched []string
 	seen := map[string]struct{}{}
 	for range maxFixPasses {
@@ -82,7 +82,7 @@ func FixPackage(pkg Package) ([]Violation, error) {
 
 // hashPackage summarizes the package source files so repeated states can be
 // detected.
-func hashPackage(pkg Package) (string, error) {
+func hashPackage(pkg *Package) (string, error) {
 	h := sha256.New()
 	names := slices.Concat(pkg.GoFiles, pkg.CgoFiles, pkg.TestGoFiles, pkg.XTestGoFiles)
 	for _, name := range names {

@@ -81,7 +81,7 @@ func TestListPackagesBrokenSyntax(t *testing.T) {
 	if len(pkgs) != 1 {
 		t.Fatalf("got %+v", pkgs)
 	}
-	if _, err := Check(pkgs[0]); err == nil {
+	if _, err := Check(&pkgs[0]); err == nil {
 		t.Fatal("expected a parse error")
 	}
 }

@@ -76,7 +76,7 @@ func ListPackages(patterns []string) ([]Package, error) {
 
 // Check parses the package files and returns one Violation per invalid or
 // detached comment, sorted by file then line.
-func Check(pkg Package) ([]Violation, error) {
+func Check(pkg *Package) ([]Violation, error) {
 	fset := token.NewFileSet()
 	var nonTest []*ast.File
 	for _, name := range slices.Concat(pkg.GoFiles, pkg.CgoFiles) {
