@@ -13,16 +13,18 @@ that look like they belong to a declaration in the same file:
   attachment. It is reported whether it names the next declaration (detached
   by a blank line) or another one (misplaced before a different declaration).
 - Exported doc comments referencing imported symbols (`pkg.Symbol`),
-  same-package methods (`Type.Method`), or exported same-package names with
-  two capitals or more (`KindText`, `FieldError`, `NewClient`) must use Go doc
-  link syntax (`[pkg.Symbol]`, `[Type.Method]`, `[KindText]`). A leading `*`
-  joins the link (`[*FieldError]`), and `[Type].Method` becomes
-  `[Type.Method]`. A single word such as `Client` reads as prose and is not
-  reported, nor is a declaration's own name, a method's receiver, a generic
-  instantiation (`Box[T]`), or a product or protocol name such as `WebSocket`
-  or `GitHub`. Bracketed Go doc links that do not resolve to a declared
-  symbol or method are reported too (imported packages are verified when type
-  information is loaded, such as in the golangci-lint plugin). Code blocks,
+  same-package methods and named struct fields (`Type.Member`), or exported
+  same-package names with two capitals or more (`KindText`, `FieldError`,
+  `NewClient`) must use Go doc link syntax (`[pkg.Symbol]`, `[Type.Member]`,
+  `[KindText]`). A leading `*` joins the link (`[*FieldError]`), and
+  `[Type].Member` becomes `[Type.Member]`. A single word such as `Client`
+  reads as prose and is not reported, nor is a declaration's own name, a
+  method's receiver, a generic instantiation (`Box[T]`), or a product or
+  protocol name such as `WebSocket` or `GitHub`. Bracketed Go doc links that
+  do not resolve to a declared symbol, method, or named field are reported
+  too; like `go doc`, an embedded field is not a link target. Imported
+  packages are verified when type information is loaded, such as in the
+  golangci-lint plugin. Code blocks,
   URLs, quoted strings, Markdown links, and parameter lists are ignored.
 - Exported doc comments must not contain maintenance markers (`TODO`, `FIXME`,
   `XXX`, `HACK`), which leak into generated Go documentation and reflow into

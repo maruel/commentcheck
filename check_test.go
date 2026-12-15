@@ -86,8 +86,9 @@ type FieldError struct{}
 // A Client is a word, and "FieldError" or ` + "`FieldError`" + ` is quoted.
 func (f *FieldError) Error() string { return "" }
 
-// FieldList holds a [FieldError].Other, which is no method of [FieldError].
-type FieldList struct{}
+// FieldList holds a [FieldError].Other, which is no member of [FieldError],
+// and a [FieldList.Count].
+type FieldList struct{ Count int }
 
 // Client is a word.
 type Client struct{}
@@ -346,6 +347,16 @@ func helper() {}
 				[]string{"a.go:3: doc comment references FooBar.Run, FooBar.Run without Go doc link syntax; write [FooBar.Run], [FooBar.Run]"},
 			},
 			{
+				"unlinked struct field in doc comment",
+				map[string]string{"a.go": "package p\n\n// Foo holds a size.\ntype Foo struct {\n\tSize int\n}\n\n// Grow raises Foo.Size and [Foo].Size.\nfunc Grow() {}\n"},
+				[]string{"a.go:8: doc comment references Foo.Size, Foo.Size without Go doc link syntax; write [Foo.Size], [Foo.Size]"},
+			},
+			{
+				"broken same-package field doc link",
+				map[string]string{"a.go": "package p\n\n// Inner holds a size.\ntype Inner struct{ Size int }\n\n// Foo embeds an Inner.\ntype Foo struct {\n\tInner\n}\n\n// Grow raises [Foo.Inner].\nfunc Grow() {}\n"},
+				[]string{"a.go:11: doc comment link [Foo.Inner] does not resolve in this package"},
+			},
+			{
 				"broken same-package doc link",
 				map[string]string{"a.go": "package p\n\n// Foo refers to [MissingSym] and [Foo.NoSuchMethod].\ntype Foo struct{}\n"},
 				[]string{
@@ -489,10 +500,20 @@ func TestCheckTypes(t *testing.T) {
 	path := filepath.Join(dir, "a.go")
 	src := `package p
 
-import "io"
+import (
+	"bufio"
+	"image"
+	"io"
+)
 
 // Foo implements [io.Reader] and [io.Reader.Read], not [io.Missing] or [io.Reader.Missing].
 type Foo struct{ R io.Reader }
+
+// Bar reads [Foo.R] at [image.Point.X], not [image.Point.Z] nor the embedded [bufio.ReadWriter.Reader].
+type Bar struct {
+	image.Point
+	B *bufio.ReadWriter
+}
 `
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
@@ -515,6 +536,8 @@ type Foo struct{ R io.Reader }
 	want := []string{
 		"doc comment link [io.Missing] does not resolve in package io",
 		"doc comment link [io.Reader.Missing] does not resolve in package io",
+		"doc comment link [image.Point.Z] does not resolve in package image",
+		"doc comment link [bufio.ReadWriter.Reader] does not resolve in package bufio",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)

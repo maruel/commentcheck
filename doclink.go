@@ -53,23 +53,29 @@ type pkgSymbols struct {
 	all map[string]struct{}
 	// names holds the top-level names that a doc comment must link: the
 	// CamelCase ones, since a single word such as Client reads as prose.
-	names   map[string]struct{}
-	methods map[string]struct{}
+	names map[string]struct{}
+	// members holds Type.Name for methods, interface methods and named struct
+	// fields: the members that go/doc links.
+	members map[string]struct{}
 }
 
 // collectPackageSymbols collects exported top-level symbols, CamelCase
-// top-level names, and Type.Method names declared across non-test files of one package.
+// top-level names, and Type.Member names declared across non-test files of one package.
 func collectPackageSymbols(files []*ast.File) pkgSymbols {
 	syms := pkgSymbols{
 		all:     map[string]struct{}{},
 		names:   map[string]struct{}{},
-		methods: map[string]struct{}{},
+		members: map[string]struct{}{},
 	}
 	addName := func(name string) {
 		syms.all[name] = struct{}{}
 		if isCamelCase(name) {
 			syms.names[name] = struct{}{}
 		}
+	}
+	addMember := func(ref string) {
+		syms.members[ref] = struct{}{}
+		syms.all[ref] = struct{}{}
 	}
 	for _, f := range files {
 		for _, decl := range f.Decls {
@@ -84,9 +90,7 @@ func collectPackageSymbols(files []*ast.File) pkgSymbols {
 				}
 				recv := receiverTypeName(d.Recv.List[0].Type)
 				if ast.IsExported(recv) {
-					ref := recv + "." + d.Name.Name
-					syms.methods[ref] = struct{}{}
-					syms.all[ref] = struct{}{}
+					addMember(recv + "." + d.Name.Name)
 				}
 			case *ast.GenDecl:
 				for _, spec := range d.Specs {
@@ -96,16 +100,21 @@ func collectPackageSymbols(files []*ast.File) pkgSymbols {
 							continue
 						}
 						addName(s.Name.Name)
-						it, ok := s.Type.(*ast.InterfaceType)
-						if !ok || it.Methods == nil {
+						var list *ast.FieldList
+						switch t := s.Type.(type) {
+						case *ast.InterfaceType:
+							list = t.Methods
+						case *ast.StructType:
+							list = t.Fields
+						}
+						if list == nil {
 							continue
 						}
-						for _, m := range it.Methods.List {
+						// Like go/doc, link named members only, not embedded ones.
+						for _, m := range list.List {
 							for _, name := range m.Names {
 								if ast.IsExported(name.Name) {
-									ref := s.Name.Name + "." + name.Name
-									syms.methods[ref] = struct{}{}
-									syms.all[ref] = struct{}{}
+									addMember(s.Name.Name + "." + name.Name)
 								}
 							}
 						}
@@ -124,8 +133,8 @@ func collectPackageSymbols(files []*ast.File) pkgSymbols {
 	return syms
 }
 
-// checkDocLinks reports unlinked pkg.Symbol, Type.Method, and CamelCase const
-// references, plus broken doc links, in exported doc comments of f.
+// checkDocLinks reports unlinked pkg.Symbol, Type.Member, and CamelCase
+// name references, plus broken doc links, in exported doc comments of f.
 func checkDocLinks(fset *token.FileSet, f *ast.File, lines []string, syms pkgSymbols, typesPkg *types.Package) []Violation {
 	imports := collectFileImports(f)
 	importedPkgs := map[string]*types.Package{}
@@ -151,16 +160,16 @@ func checkDocLinks(fset *token.FileSet, f *ast.File, lines []string, syms pkgSym
 				continue
 			}
 			seen[c] = struct{}{}
-			hasMethod := func(typ, method string) bool {
+			hasMember := func(typ, member string) bool {
 				pkgName, name, ok := strings.Cut(typ, ".")
 				if !ok {
-					_, found := syms.methods[typ+"."+method]
+					_, found := syms.members[typ+"."+member]
 					return found
 				}
 				p, ok := importedPkgs[pkgName]
-				return ok && resolveTypesSym(p, name, method)
+				return ok && resolveTypesSym(p, name, member)
 			}
-			if v, ok := checkCommentDocLinks(fset, c, lines, imports, syms, self, hasMethod); ok {
+			if v, ok := checkCommentDocLinks(fset, c, lines, imports, syms, self, hasMember); ok {
 				vs = append(vs, v)
 			}
 			vs = append(vs, checkBrokenDocLinks(fset, c, imports, importedPkgs, syms, typesPkg)...)
@@ -316,10 +325,10 @@ type docLinkSpan struct {
 // checkCommentDocLinks scans one // comment line for unlinked symbol references
 // and returns a single violation with an in-place [Fix] when any are found.
 //
-// A leading * joins the link, as in [*Type]. hasMethod reports whether a type,
-// optionally qualified by its package, has the method; it turns [Type].Method
-// into [Type.Method].
-func checkCommentDocLinks(fset *token.FileSet, c *ast.Comment, lines []string, imports map[string]string, syms pkgSymbols, self string, hasMethod func(typ, method string) bool) (Violation, bool) {
+// A leading * joins the link, as in [*Type]. hasMember reports whether a type,
+// optionally qualified by its package, has the method or named field; it turns
+// [Type].Member into [Type.Member].
+func checkCommentDocLinks(fset *token.FileSet, c *ast.Comment, lines []string, imports map[string]string, syms pkgSymbols, self string, hasMember func(typ, member string) bool) (Violation, bool) {
 	if skipDocCommentLine(c.Text) {
 		return Violation{}, false
 	}
@@ -333,11 +342,11 @@ func checkCommentDocLinks(fset *token.FileSet, c *ast.Comment, lines []string, i
 	}
 	for _, m := range linkMethRe.FindAllStringSubmatchIndex(c.Text, -1) {
 		typ := c.Text[m[4]:m[5]]
-		method := c.Text[m[6]:m[7]]
-		if isInQuotes(c.Text, m[0]) || isInURL(c.Text, m[0]) || !hasMethod(typ, method) {
+		member := c.Text[m[6]:m[7]]
+		if isInQuotes(c.Text, m[0]) || isInURL(c.Text, m[0]) || !hasMember(typ, member) {
 			continue
 		}
-		spans = append(spans, docLinkSpan{start: m[0], end: m[1], ref: typ + "." + method})
+		spans = append(spans, docLinkSpan{start: m[0], end: m[1], ref: typ + "." + member})
 	}
 	for _, m := range qualSymRe.FindAllStringSubmatchIndex(c.Text, -1) {
 		pkg := c.Text[m[2]:m[3]]
@@ -355,7 +364,7 @@ func checkCommentDocLinks(fset *token.FileSet, c *ast.Comment, lines []string, i
 		if ref == self {
 			continue
 		}
-		if _, ok := syms.methods[ref]; !ok {
+		if _, ok := syms.members[ref]; !ok {
 			continue
 		}
 		if skipDocLinkMatch(c.Text, m[0]) {
@@ -439,7 +448,7 @@ func checkCommentDocLinks(fset *token.FileSet, c *ast.Comment, lines []string, i
 }
 
 // checkBrokenDocLinks reports bracketed Go doc links in c that do not resolve
-// to a declared symbol or method.
+// to a declared symbol, method, or named field.
 func checkBrokenDocLinks(
 	fset *token.FileSet,
 	c *ast.Comment,
@@ -533,19 +542,21 @@ func checkBrokenDocLinks(
 	return vs
 }
 
-func resolvePackageSym(name, method string, syms pkgSymbols, typesPkg *types.Package) bool {
+func resolvePackageSym(name, member string, syms pkgSymbols, typesPkg *types.Package) bool {
 	if typesPkg != nil {
-		return resolveTypesSym(typesPkg, name, method)
+		return resolveTypesSym(typesPkg, name, member)
 	}
-	if method == "" {
+	if member == "" {
 		_, ok := syms.all[name]
 		return ok
 	}
-	_, ok := syms.methods[name+"."+method]
+	_, ok := syms.members[name+"."+member]
 	return ok
 }
 
-func resolveTypesSym(pkg *types.Package, name, method string) bool {
+// resolveTypesSym reports whether pkg exports name and, when member is set,
+// whether the type has that method or named struct field.
+func resolveTypesSym(pkg *types.Package, name, member string) bool {
 	if pkg == nil {
 		return true
 	}
@@ -553,7 +564,7 @@ func resolveTypesSym(pkg *types.Package, name, method string) bool {
 	if obj == nil || !obj.Exported() {
 		return false
 	}
-	if method == "" {
+	if member == "" {
 		return true
 	}
 	tn, ok := obj.(*types.TypeName)
@@ -561,10 +572,18 @@ func resolveTypesSym(pkg *types.Package, name, method string) bool {
 		return false
 	}
 	t := tn.Type()
-	if types.NewMethodSet(t).Lookup(pkg, method) != nil {
+	if types.NewMethodSet(t).Lookup(pkg, member) != nil || types.NewMethodSet(types.NewPointer(t)).Lookup(pkg, member) != nil {
 		return true
 	}
-	return types.NewMethodSet(types.NewPointer(t)).Lookup(pkg, method) != nil
+	// Like go/doc, link named fields only, not embedded or promoted ones.
+	if st, ok := t.Underlying().(*types.Struct); ok {
+		for f := range st.Fields() {
+			if f.Name() == member && !f.Embedded() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func skipDocCommentLine(text string) bool {

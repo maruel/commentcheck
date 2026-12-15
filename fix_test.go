@@ -81,12 +81,12 @@ func TestFixPackage(t *testing.T) {
 	})
 	t.Run("fixes doc links in place", func(t *testing.T) {
 		t.Parallel()
-		src := "package p\n\nimport \"io\"\n\n// Foo implements io.Reader and calls Foo.Bar, [Foo].Bar and *NewFoo.\ntype Foo struct{}\n\n// Bar does work.\nfunc (f *Foo) Bar() {}\n\n// NewFoo returns a Foo.\nfunc NewFoo() {}\n"
+		src := "package p\n\nimport \"io\"\n\n// Foo implements io.Reader and calls Foo.Bar, [Foo].Bar, [Foo].Size and *NewFoo.\ntype Foo struct{ Size int }\n\n// Bar does work.\nfunc (f *Foo) Bar() {}\n\n// NewFoo returns a Foo.\nfunc NewFoo() {}\n"
 		pkg := writeModule(t, map[string]string{"a.go": src})
 		if _, err := FixPackage(pkg); err != nil {
 			t.Fatal(err)
 		}
-		want := "package p\n\nimport \"io\"\n\n// Foo implements [io.Reader] and calls [Foo.Bar], [Foo.Bar] and [*NewFoo].\ntype Foo struct{}\n\n// Bar does work.\nfunc (f *Foo) Bar() {}\n\n// NewFoo returns a Foo.\nfunc NewFoo() {}\n"
+		want := "package p\n\nimport \"io\"\n\n// Foo implements [io.Reader] and calls [Foo.Bar], [Foo.Bar], [Foo.Size] and [*NewFoo].\ntype Foo struct{ Size int }\n\n// Bar does work.\nfunc (f *Foo) Bar() {}\n\n// NewFoo returns a Foo.\nfunc NewFoo() {}\n"
 		if got := fileOf(t, pkg, "a.go"); got != want {
 			t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 		}
