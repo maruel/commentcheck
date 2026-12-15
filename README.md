@@ -26,7 +26,12 @@ that look like they belong to a declaration in the same file:
   too; like `go doc`, an embedded field is not a link target. When type
   information is loaded, such as in the golangci-lint plugin, imported
   packages are verified, and an unlinked `pkg.Symbol` or `Type.Member`
-  reference that does not exist is reported without a fix. Code blocks,
+  reference that does not exist is reported without a fix. A link followed
+  by more members, such as `[Result.Usage].FinishReason`, is reported too,
+  because go doc links one member level only; with type information the
+  message names the replacement, such as `[Usage.FinishReason]`. The
+  `commentcheck` command loads type information from the compiled
+  dependencies and falls back to syntax when they do not build. Code blocks,
   URLs, quoted strings, Markdown links, and parameter lists are ignored.
 - Exported doc comments must not contain maintenance markers (`TODO`, `FIXME`,
   `XXX`, `HACK`), which leak into generated Go documentation and reflow into

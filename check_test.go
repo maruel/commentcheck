@@ -373,6 +373,11 @@ func helper() {}
 				[]string{"a.go:11: doc comment link [Foo.Inner] does not resolve in this package"},
 			},
 			{
+				"chained doc link",
+				map[string]string{"a.go": "package p\n\n// Foo holds a Bar.\ntype Foo struct{ Inner Bar }\n\n// Bar holds a size.\ntype Bar struct{ Size int }\n\n// Grow raises [Foo.Inner].Size.\nfunc Grow() {}\n"},
+				[]string{"a.go:9: doc comment chains [Foo.Inner].Size, which go doc does not link; link the last member on its own type instead"},
+			},
+			{
 				"broken same-package doc link",
 				map[string]string{"a.go": "package p\n\n// Foo refers to [MissingSym] and [Foo.NoSuchMethod].\ntype Foo struct{}\n"},
 				[]string{
@@ -536,6 +541,15 @@ type Baz struct{}
 
 // Qux reads Bar.X, promoted from [image.Point], but not Foo.Gone, io.Reader.Gone or Nothing.Here.
 type Qux struct{}
+
+// Res reads [Res.U].Reason, [Res.P].Reason and [image.Rectangle.Min].X.
+type Res struct {
+	U Usage
+	P *Usage
+}
+
+// Usage has a reason.
+type Usage struct{ Reason string }
 `
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
@@ -564,6 +578,9 @@ type Qux struct{}
 		"doc comment references io.Read, which does not resolve in package io",
 		"doc comment references io.Reader.Gone, which does not resolve in package io",
 		"doc comment references Foo.Gone, which does not resolve in this package",
+		"doc comment chains [Res.U].Reason, which go doc does not link; write [Usage.Reason] instead",
+		"doc comment chains [Res.P].Reason, which go doc does not link; write [Usage.Reason] instead",
+		"doc comment chains [image.Rectangle.Min].X, which go doc does not link; write [image.Point.X] instead",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)

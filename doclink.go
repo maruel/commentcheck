@@ -23,6 +23,7 @@ var (
 	typeMethRe   = regexp.MustCompile(`\b([A-Z][A-Za-z0-9_]*)\.([A-Z][A-Za-z0-9_]*)\b`)
 	nameSymRe    = regexp.MustCompile(`\b([A-Z][A-Za-z0-9_]*)\b`)
 	linkMethRe   = regexp.MustCompile(`\[(\*?)((?:[a-z][a-z0-9_]*\.)?[A-Z][A-Za-z0-9_]*)\]\.([A-Z][A-Za-z0-9_]*)\b`)
+	chainRe      = regexp.MustCompile(`\[\*?((?:[a-z][a-z0-9_]*\.)?[A-Z][A-Za-z0-9_]*\.[A-Z][A-Za-z0-9_]*)\]((?:\.[A-Z][A-Za-z0-9_]*)+)\b`)
 	bracketRefRe = regexp.MustCompile(`\[(\*?)([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Z][A-Za-z0-9_]*){0,2})\]`)
 )
 
@@ -203,6 +204,7 @@ func checkDocLinks(fset *token.FileSet, f *ast.File, lines []string, syms pkgSym
 			if typesPkg != nil {
 				vs = append(vs, checkUnresolvedRefs(fset, c, importedPkgs, typesPkg, self)...)
 			}
+			vs = append(vs, checkChainedLinks(fset, c, imports, importedPkgs, typesPkg)...)
 		}
 	}
 
@@ -546,6 +548,109 @@ func checkUnresolvedRefs(fset *token.FileSet, c *ast.Comment, importedPkgs map[s
 		})
 	}
 	return vs
+}
+
+// checkChainedLinks reports a link followed by more members, such as
+// [Result.Usage].FinishReason: go doc links one level of members only, so the
+// trailing members render as plain text. With type information, the message
+// names the link to the last member on its own type, such as
+// [Usage.FinishReason]. It has no fix, because the sentence usually needs
+// rewording around the new link.
+func checkChainedLinks(fset *token.FileSet, c *ast.Comment, imports map[string]string, importedPkgs map[string]*types.Package, typesPkg *types.Package) []Violation {
+	if skipDocCommentLine(c.Text) {
+		return nil
+	}
+	var vs []Violation
+	for _, m := range chainRe.FindAllStringSubmatchIndex(c.Text, -1) {
+		if isInQuotes(c.Text, m[0]) || isInURL(c.Text, m[0]) {
+			continue
+		}
+		chain := c.Text[m[0]:m[1]]
+		hint := "link the last member on its own type instead"
+		if ref, ok := chainTarget(c.Text[m[2]:m[3]], strings.Split(c.Text[m[4]+1:m[5]], "."), imports, importedPkgs, typesPkg); ok {
+			hint = "write [" + ref + "] instead"
+		}
+		vs = append(vs, Violation{
+			File:    pathOf(fset, c.Pos()),
+			Line:    fset.Position(c.Pos()).Line,
+			Pos:     c.Pos(),
+			Message: fmt.Sprintf("doc comment chains %s, which go doc does not link; %s", chain, hint),
+		})
+	}
+	return vs
+}
+
+// chainTarget follows the fields of link through members and returns the doc
+// link of the last member on the type that declares it, qualified by its
+// import name when another package declares it.
+func chainTarget(link string, members []string, imports map[string]string, importedPkgs map[string]*types.Package, typesPkg *types.Package) (string, bool) {
+	if typesPkg == nil {
+		return "", false
+	}
+	pkg := typesPkg
+	parts := strings.Split(link, ".")
+	if len(parts) == 3 {
+		p, ok := importedPkgs[parts[0]]
+		if !ok {
+			return "", false
+		}
+		pkg, parts = p, parts[1:]
+	}
+	tn, ok := pkg.Scope().Lookup(parts[0]).(*types.TypeName)
+	if !ok {
+		return "", false
+	}
+	typ := tn.Type()
+	for _, name := range append([]string{parts[1]}, members[:len(members)-1]...) {
+		field, ok := lookupField(typ, name)
+		if !ok {
+			return "", false
+		}
+		typ = field
+	}
+	last := members[len(members)-1]
+	if ptr, ok := typ.(*types.Pointer); ok {
+		typ = ptr.Elem()
+	}
+	named, ok := typ.(*types.Named)
+	if !ok || named.Obj().Pkg() == nil {
+		return "", false
+	}
+	if o, _, _ := types.LookupFieldOrMethod(named, true, named.Obj().Pkg(), last); o == nil {
+		return "", false
+	}
+	ref := named.Obj().Name() + "." + last
+	if p := named.Obj().Pkg(); p != typesPkg {
+		name := ""
+		for n, path := range imports {
+			if path == p.Path() && (name == "" || n < name) {
+				name = n
+			}
+		}
+		if name == "" {
+			return "", false
+		}
+		ref = name + "." + ref
+	}
+	return ref, true
+}
+
+// lookupField returns the type of the field name of typ, dereferencing
+// pointers. A method or a missing name ends the chain.
+func lookupField(typ types.Type, name string) (types.Type, bool) {
+	if ptr, ok := typ.(*types.Pointer); ok {
+		typ = ptr.Elem()
+	}
+	named, ok := typ.(*types.Named)
+	if !ok || named.Obj().Pkg() == nil {
+		return nil, false
+	}
+	o, _, _ := types.LookupFieldOrMethod(named, true, named.Obj().Pkg(), name)
+	v, ok := o.(*types.Var)
+	if !ok {
+		return nil, false
+	}
+	return v.Type(), true
 }
 
 // unresolvedRef returns the part of sym, or sym.member, that pkg proves

@@ -19,10 +19,12 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
+	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -37,6 +39,12 @@ type Package struct {
 	CgoFiles     []string
 	TestGoFiles  []string
 	XTestGoFiles []string
+	ImportMap    map[string]string
+
+	// exports maps each dependency's import path to its compiled export data,
+	// so [Check] can type-check the package. It is nil when [ListPackages]
+	// could not build the dependencies; Check then runs on syntax alone.
+	exports map[string]string
 }
 
 // ListPackages resolves the patterns like `go list` does and returns each
@@ -72,27 +80,85 @@ func ListPackages(patterns []string) ([]Package, error) {
 		}
 		pkgs = append(pkgs, raw.Package)
 	}
+	exports := listExports(patterns)
+	for i := range pkgs {
+		pkgs[i].exports = exports
+	}
 	return pkgs, nil
+}
+
+// listExports returns the export data file of every package the patterns
+// depend on, or nil when go list cannot build them, e.g. for code that does not
+// compile. Type information is optional, so its failure is not an error.
+func listExports(patterns []string) map[string]string {
+	args := append([]string{"list", "-e", "-export", "-deps", "-json=ImportPath,Export"}, patterns...)
+	out, err := exec.Command("go", args...).Output() //nolint:noctx // Package listing has no caller context.
+	if err != nil {
+		return nil
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(out))
+	exports := map[string]string{}
+	for {
+		var raw struct{ ImportPath, Export string }
+		if err := json.UnmarshalDecode(dec, &raw); err != nil {
+			if errors.Is(err, io.EOF) {
+				return exports
+			}
+			return nil
+		}
+		if raw.Export != "" {
+			exports[raw.ImportPath] = raw.Export
+		}
+	}
+}
+
+// typeCheck type-checks files with the export data of pkg's dependencies. It
+// returns nil without export data or when the package does not type-check, so
+// the checks that need types are skipped rather than reporting on bad input.
+func typeCheck(fset *token.FileSet, files []*ast.File, pkg *Package) *types.Package {
+	if pkg.exports == nil {
+		return nil
+	}
+	imp := importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
+		if p, ok := pkg.ImportMap[path]; ok {
+			path = p
+		}
+		export, ok := pkg.exports[path]
+		if !ok {
+			return nil, fmt.Errorf("no export data for %s", path)
+		}
+		return os.Open(export)
+	})
+	conf := types.Config{Importer: imp, FakeImportC: true}
+	typesPkg, err := conf.Check(pkg.ImportPath, fset, files, nil)
+	if err != nil {
+		return nil
+	}
+	return typesPkg
 }
 
 // Check parses the package files and returns one Violation per invalid or
 // detached comment, sorted by file then line.
 func Check(pkg *Package) ([]Violation, error) {
 	fset := token.NewFileSet()
-	var nonTest []*ast.File
+	// Generated files take part in type checking but are not checked.
+	var all, nonTest []*ast.File
 	for _, name := range slices.Concat(pkg.GoFiles, pkg.CgoFiles) {
-		f, err := parseNonGenerated(fset, filepath.Join(pkg.Dir, name))
+		path := filepath.Join(pkg.Dir, name)
+		f, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("parse %s: %w", path, err)
 		}
-		if f != nil {
+		all = append(all, f)
+		if !ast.IsGenerated(f) {
 			nonTest = append(nonTest, f)
 		}
 	}
+	typesPkg := typeCheck(fset, all, pkg)
 	syms := collectPackageSymbols(nonTest)
 	var violations []Violation
 	for _, f := range nonTest {
-		violations = append(violations, checkFile(fset, f, false, syms, nil)...)
+		violations = append(violations, checkFile(fset, f, false, syms, typesPkg)...)
 	}
 	for _, name := range slices.Concat(pkg.TestGoFiles, pkg.XTestGoFiles) {
 		f, err := parseNonGenerated(fset, filepath.Join(pkg.Dir, name))
