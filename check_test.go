@@ -77,6 +77,27 @@ type Bar struct{}
 // A is a method.
 func (b *Bar) A() {}
 `}},
+			{"linked or unlinkable names", map[string]string{"a.go": `package p
+
+// FieldError reports a field.
+type FieldError struct{}
+
+// Error describes the FieldError.Error of [*FieldError] and [FieldError.Error].
+// A Client is a word, and "FieldError" or ` + "`FieldError`" + ` is quoted.
+func (f *FieldError) Error() string { return "" }
+
+// FieldList holds a [FieldError].Other, which is no method of [FieldError].
+type FieldList struct{}
+
+// Client is a word.
+type Client struct{}
+
+// Generic holds a Generic[T]; WebSocket is a protocol.
+type Generic[T any] struct{}
+
+// WebSocket dials.
+func WebSocket() {}
+`}},
 			{"unexported declarations need no doc", map[string]string{"a.go": `package p
 
 func foo() {}
@@ -308,6 +329,21 @@ func helper() {}
 				"unlinked CamelCase constant in doc comment",
 				map[string]string{"a.go": "package p\n\n// Kind identifies a block.\ntype Kind string\n\nconst (\n\tKindText Kind = \"text\"\n)\n\n// Block holds KindText data.\ntype Block struct{}\n"},
 				[]string{"a.go:10: doc comment references KindText without Go doc link syntax; write [KindText]"},
+			},
+			{
+				"unlinked CamelCase type, function and variable in doc comment",
+				map[string]string{"a.go": "package p\n\n// FieldError reports a field.\ntype FieldError struct{}\n\n// Run returns *FieldError values, as do FindKeys and DefaultLimit. See FieldError.\nfunc Run() {}\n\n// FindKeys finds keys.\nfunc FindKeys() {}\n\n// DefaultLimit is the limit.\nvar DefaultLimit = 1\n"},
+				[]string{"a.go:6: doc comment references *FieldError, FindKeys, DefaultLimit, FieldError without Go doc link syntax; write [*FieldError], [FindKeys], [DefaultLimit], [FieldError]"},
+			},
+			{
+				"unlinked imported pointer type in doc comment",
+				map[string]string{"a.go": "package p\n\nimport \"bytes\"\n\n// Foo returns *bytes.Buffer.\nfunc Foo() {}\n"},
+				[]string{"a.go:5: doc comment references *bytes.Buffer without Go doc link syntax; write [*bytes.Buffer]"},
+			},
+			{
+				"method outside the link in doc comment",
+				map[string]string{"a.go": "package p\n\n// FooBar calls [FooBar].Run and [*FooBar].Run.\ntype FooBar struct{}\n\n// Run runs.\nfunc (f *FooBar) Run() {}\n"},
+				[]string{"a.go:3: doc comment references FooBar.Run, FooBar.Run without Go doc link syntax; write [FooBar.Run], [FooBar.Run]"},
 			},
 			{
 				"broken same-package doc link",

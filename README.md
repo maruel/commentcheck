@@ -13,9 +13,14 @@ that look like they belong to a declaration in the same file:
   attachment. It is reported whether it names the next declaration (detached
   by a blank line) or another one (misplaced before a different declaration).
 - Exported doc comments referencing imported symbols (`pkg.Symbol`),
-  same-package methods (`Type.Method`), or exported CamelCase constants
-  (`KindText`) must use Go doc link syntax (`[pkg.Symbol]`, `[Type.Method]`,
-  `[KindText]`). Bracketed Go doc links that do not resolve to a declared
+  same-package methods (`Type.Method`), or exported same-package names with
+  two capitals or more (`KindText`, `FieldError`, `NewClient`) must use Go doc
+  link syntax (`[pkg.Symbol]`, `[Type.Method]`, `[KindText]`). A leading `*`
+  joins the link (`[*FieldError]`), and `[Type].Method` becomes
+  `[Type.Method]`. A single word such as `Client` reads as prose and is not
+  reported, nor is a declaration's own name, a method's receiver, a generic
+  instantiation (`Box[T]`), or a product or protocol name such as `WebSocket`
+  or `GitHub`. Bracketed Go doc links that do not resolve to a declared
   symbol or method are reported too (imported packages are verified when type
   information is loaded, such as in the golangci-lint plugin). Code blocks,
   URLs, quoted strings, Markdown links, and parameter lists are ignored.

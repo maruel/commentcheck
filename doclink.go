@@ -21,24 +21,55 @@ import (
 var (
 	qualSymRe    = regexp.MustCompile(`\b([a-z][a-z0-9_]*)\.([A-Z][A-Za-z0-9_]*)\b`)
 	typeMethRe   = regexp.MustCompile(`\b([A-Z][A-Za-z0-9_]*)\.([A-Z][A-Za-z0-9_]*)\b`)
-	constSymRe   = regexp.MustCompile(`\b([A-Z][A-Za-z0-9_]*)\b`)
+	nameSymRe    = regexp.MustCompile(`\b([A-Z][A-Za-z0-9_]*)\b`)
+	linkMethRe   = regexp.MustCompile(`\[(\*?)((?:[a-z][a-z0-9_]*\.)?[A-Z][A-Za-z0-9_]*)\]\.([A-Z][A-Za-z0-9_]*)\b`)
 	bracketRefRe = regexp.MustCompile(`\[(\*?)([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Z][A-Za-z0-9_]*){0,2})\]`)
 )
 
+// properNouns are CamelCase product and protocol names. Prose names them more
+// often than it refers to a declaration of the same name, which then must be
+// linked explicitly.
+var properNouns = map[string]struct{}{
+	"DeepSeek":    {},
+	"GitHub":      {},
+	"GitLab":      {},
+	"GraphQL":     {},
+	"JavaScript":  {},
+	"MySQL":       {},
+	"OAuth":       {},
+	"OpenAI":      {},
+	"OpenRouter":  {},
+	"PostgreSQL":  {},
+	"PowerShell":  {},
+	"TypeScript":  {},
+	"WebAssembly": {},
+	"WebRTC":      {},
+	"WebSocket":   {},
+	"YouTube":     {},
+}
+
 // pkgSymbols indexes exported symbols declared across non-test files of one package.
 type pkgSymbols struct {
-	all     map[string]struct{}
-	consts  map[string]struct{}
+	all map[string]struct{}
+	// names holds the top-level names that a doc comment must link: the
+	// CamelCase ones, since a single word such as Client reads as prose.
+	names   map[string]struct{}
 	methods map[string]struct{}
 }
 
 // collectPackageSymbols collects exported top-level symbols, CamelCase
-// constants, and Type.Method names declared across non-test files of one package.
+// top-level names, and Type.Method names declared across non-test files of one package.
 func collectPackageSymbols(files []*ast.File) pkgSymbols {
 	syms := pkgSymbols{
 		all:     map[string]struct{}{},
-		consts:  map[string]struct{}{},
+		names:   map[string]struct{}{},
 		methods: map[string]struct{}{},
+	}
+	addName := func(name string) {
+		syms.all[name] = struct{}{}
+		if isCamelCase(name) {
+			syms.names[name] = struct{}{}
+		}
 	}
 	for _, f := range files {
 		for _, decl := range f.Decls {
@@ -48,7 +79,7 @@ func collectPackageSymbols(files []*ast.File) pkgSymbols {
 					continue
 				}
 				if d.Recv == nil || len(d.Recv.List) == 0 {
-					syms.all[d.Name.Name] = struct{}{}
+					addName(d.Name.Name)
 					continue
 				}
 				recv := receiverTypeName(d.Recv.List[0].Type)
@@ -64,7 +95,7 @@ func collectPackageSymbols(files []*ast.File) pkgSymbols {
 						if !ast.IsExported(s.Name.Name) {
 							continue
 						}
-						syms.all[s.Name.Name] = struct{}{}
+						addName(s.Name.Name)
 						it, ok := s.Type.(*ast.InterfaceType)
 						if !ok || it.Methods == nil {
 							continue
@@ -83,10 +114,7 @@ func collectPackageSymbols(files []*ast.File) pkgSymbols {
 							if !ast.IsExported(name.Name) {
 								continue
 							}
-							syms.all[name.Name] = struct{}{}
-							if d.Tok == token.CONST && isCamelCase(name.Name) {
-								syms.consts[name.Name] = struct{}{}
-							}
+							addName(name.Name)
 						}
 					}
 				}
@@ -123,7 +151,16 @@ func checkDocLinks(fset *token.FileSet, f *ast.File, lines []string, syms pkgSym
 				continue
 			}
 			seen[c] = struct{}{}
-			if v, ok := checkCommentDocLinks(fset, c, lines, imports, syms, self); ok {
+			hasMethod := func(typ, method string) bool {
+				pkgName, name, ok := strings.Cut(typ, ".")
+				if !ok {
+					_, found := syms.methods[typ+"."+method]
+					return found
+				}
+				p, ok := importedPkgs[pkgName]
+				return ok && resolveTypesSym(p, name, method)
+			}
+			if v, ok := checkCommentDocLinks(fset, c, lines, imports, syms, self, hasMethod); ok {
 				vs = append(vs, v)
 			}
 			vs = append(vs, checkBrokenDocLinks(fset, c, imports, importedPkgs, syms, typesPkg)...)
@@ -278,11 +315,30 @@ type docLinkSpan struct {
 
 // checkCommentDocLinks scans one // comment line for unlinked symbol references
 // and returns a single violation with an in-place [Fix] when any are found.
-func checkCommentDocLinks(fset *token.FileSet, c *ast.Comment, lines []string, imports map[string]string, syms pkgSymbols, self string) (Violation, bool) {
+//
+// A leading * joins the link, as in [*Type]. hasMethod reports whether a type,
+// optionally qualified by its package, has the method; it turns [Type].Method
+// into [Type.Method].
+func checkCommentDocLinks(fset *token.FileSet, c *ast.Comment, lines []string, imports map[string]string, syms pkgSymbols, self string, hasMethod func(typ, method string) bool) (Violation, bool) {
 	if skipDocCommentLine(c.Text) {
 		return Violation{}, false
 	}
 	var spans []docLinkSpan
+	// withStar extends a span to the * that precedes it.
+	withStar := func(start, end int, ref string) docLinkSpan {
+		if start > 0 && c.Text[start-1] == '*' {
+			return docLinkSpan{start: start - 1, end: end, ref: "*" + ref}
+		}
+		return docLinkSpan{start: start, end: end, ref: ref}
+	}
+	for _, m := range linkMethRe.FindAllStringSubmatchIndex(c.Text, -1) {
+		typ := c.Text[m[4]:m[5]]
+		method := c.Text[m[6]:m[7]]
+		if isInQuotes(c.Text, m[0]) || isInURL(c.Text, m[0]) || !hasMethod(typ, method) {
+			continue
+		}
+		spans = append(spans, docLinkSpan{start: m[0], end: m[1], ref: typ + "." + method})
+	}
 	for _, m := range qualSymRe.FindAllStringSubmatchIndex(c.Text, -1) {
 		pkg := c.Text[m[2]:m[3]]
 		sym := c.Text[m[4]:m[5]]
@@ -292,7 +348,7 @@ func checkCommentDocLinks(fset *token.FileSet, c *ast.Comment, lines []string, i
 		if skipDocLinkMatch(c.Text, m[0]) {
 			continue
 		}
-		spans = append(spans, docLinkSpan{start: m[0], end: m[1], ref: pkg + "." + sym})
+		spans = append(spans, withStar(m[0], m[1], pkg+"."+sym))
 	}
 	for _, m := range typeMethRe.FindAllStringSubmatchIndex(c.Text, -1) {
 		ref := c.Text[m[0]:m[1]]
@@ -307,21 +363,27 @@ func checkCommentDocLinks(fset *token.FileSet, c *ast.Comment, lines []string, i
 		}
 		spans = append(spans, docLinkSpan{start: m[0], end: m[1], ref: ref})
 	}
-	for _, m := range constSymRe.FindAllStringSubmatchIndex(c.Text, -1) {
+	for _, m := range nameSymRe.FindAllStringSubmatchIndex(c.Text, -1) {
 		ref := c.Text[m[0]:m[1]]
-		if ref == self || (self != "" && strings.HasSuffix(self, "."+ref)) {
+		// A declaration does not link itself, nor a method its receiver type.
+		if ref == self || (self != "" && (strings.HasSuffix(self, "."+ref) || strings.HasPrefix(self, ref+"."))) {
 			continue
 		}
-		if _, ok := syms.consts[ref]; !ok {
+		if _, ok := syms.names[ref]; !ok {
+			continue
+		}
+		if _, ok := properNouns[ref]; ok {
 			continue
 		}
 		if skipDocLinkMatch(c.Text, m[0]) {
 			continue
 		}
-		if m[1] < len(c.Text) && c.Text[m[1]] == '.' {
+		// Type.Method is matched above; a period that ends a sentence is not a
+		// selector. Type[T] is an instantiation, which a link would split.
+		if m[1] < len(c.Text) && (c.Text[m[1]] == '[' || (m[1]+1 < len(c.Text) && c.Text[m[1]] == '.' && c.Text[m[1]+1] >= 'A' && c.Text[m[1]+1] <= 'Z')) {
 			continue
 		}
-		spans = append(spans, docLinkSpan{start: m[0], end: m[1], ref: ref})
+		spans = append(spans, withStar(m[0], m[1], ref))
 	}
 	if len(spans) == 0 {
 		return Violation{}, false
