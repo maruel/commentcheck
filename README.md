@@ -12,7 +12,8 @@ that look like they belong to a declaration in the same file:
   is separated from it by blank lines only is a doc comment that lost its
   attachment. It is reported whether it names the next declaration (detached
   by a blank line) or another one (misplaced before a different declaration).
-- Exported doc comments referencing imported symbols (`pkg.Symbol`),
+- Exported doc comments referencing symbols of a package that any file of the
+  package imports (`pkg.Symbol`),
   same-package methods and named struct fields (`Type.Member`), or exported
   same-package names with two capitals or more (`KindText`, `FieldError`,
   `NewClient`) must use Go doc link syntax (`[pkg.Symbol]`, `[Type.Member]`,
@@ -22,9 +23,10 @@ that look like they belong to a declaration in the same file:
   method's receiver, a generic instantiation (`Box[T]`), or a product or
   protocol name such as `WebSocket` or `GitHub`. Bracketed Go doc links that
   do not resolve to a declared symbol, method, or named field are reported
-  too; like `go doc`, an embedded field is not a link target. Imported
-  packages are verified when type information is loaded, such as in the
-  golangci-lint plugin. Code blocks,
+  too; like `go doc`, an embedded field is not a link target. When type
+  information is loaded, such as in the golangci-lint plugin, imported
+  packages are verified, and an unlinked `pkg.Symbol` or `Type.Member`
+  reference that does not exist is reported without a fix. Code blocks,
   URLs, quoted strings, Markdown links, and parameter lists are ignored.
 - Exported doc comments must not contain maintenance markers (`TODO`, `FIXME`,
   `XXX`, `HACK`), which leak into generated Go documentation and reflow into

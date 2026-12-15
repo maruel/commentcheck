@@ -19,7 +19,7 @@ import (
 )
 
 var (
-	qualSymRe    = regexp.MustCompile(`\b([a-z][a-z0-9_]*)\.([A-Z][A-Za-z0-9_]*)\b`)
+	qualSymRe    = regexp.MustCompile(`\b([a-z][a-z0-9_]*)\.([A-Z][A-Za-z0-9_]*)(?:\.([A-Z][A-Za-z0-9_]*))?\b`)
 	typeMethRe   = regexp.MustCompile(`\b([A-Z][A-Za-z0-9_]*)\.([A-Z][A-Za-z0-9_]*)\b`)
 	nameSymRe    = regexp.MustCompile(`\b([A-Z][A-Za-z0-9_]*)\b`)
 	linkMethRe   = regexp.MustCompile(`\[(\*?)((?:[a-z][a-z0-9_]*\.)?[A-Z][A-Za-z0-9_]*)\]\.([A-Z][A-Za-z0-9_]*)\b`)
@@ -57,16 +57,23 @@ type pkgSymbols struct {
 	// members holds Type.Name for methods, interface methods and named struct
 	// fields: the members that go/doc links.
 	members map[string]struct{}
+	// imports maps each package name imported by any file to its path, as
+	// go/doc resolves [pkg.Symbol] package-wide. A name that two files import
+	// from different paths is ambiguous and absent.
+	imports map[string]string
 }
 
 // collectPackageSymbols collects exported top-level symbols, CamelCase
-// top-level names, and Type.Member names declared across non-test files of one package.
+// top-level names, Type.Member names, and imports across non-test files of one
+// package.
 func collectPackageSymbols(files []*ast.File) pkgSymbols {
 	syms := pkgSymbols{
 		all:     map[string]struct{}{},
 		names:   map[string]struct{}{},
 		members: map[string]struct{}{},
+		imports: map[string]string{},
 	}
+	ambiguous := map[string]struct{}{}
 	addName := func(name string) {
 		syms.all[name] = struct{}{}
 		if isCamelCase(name) {
@@ -78,6 +85,17 @@ func collectPackageSymbols(files []*ast.File) pkgSymbols {
 		syms.all[ref] = struct{}{}
 	}
 	for _, f := range files {
+		for name, path := range collectFileImports(f) {
+			if _, ok := ambiguous[name]; ok {
+				continue
+			}
+			if old, ok := syms.imports[name]; ok && old != path {
+				delete(syms.imports, name)
+				ambiguous[name] = struct{}{}
+				continue
+			}
+			syms.imports[name] = path
+		}
 		for _, decl := range f.Decls {
 			switch d := decl.(type) {
 			case *ast.FuncDecl:
@@ -136,7 +154,7 @@ func collectPackageSymbols(files []*ast.File) pkgSymbols {
 // checkDocLinks reports unlinked pkg.Symbol, Type.Member, and CamelCase
 // name references, plus broken doc links, in exported doc comments of f.
 func checkDocLinks(fset *token.FileSet, f *ast.File, lines []string, syms pkgSymbols, typesPkg *types.Package) []Violation {
-	imports := collectFileImports(f)
+	imports := syms.imports
 	importedPkgs := map[string]*types.Package{}
 	if typesPkg != nil {
 		byPath := make(map[string]*types.Package, len(typesPkg.Imports()))
@@ -149,6 +167,24 @@ func checkDocLinks(fset *token.FileSet, f *ast.File, lines []string, syms pkgSym
 			}
 		}
 	}
+	// resolveImported reports whether the imported package pkgName declares
+	// sym, or sym.member when member is set. known is false without type
+	// information for the package.
+	resolveImported := func(pkgName, sym, member string) (ok, known bool) {
+		p, found := importedPkgs[pkgName]
+		if !found {
+			return false, false
+		}
+		return resolveTypesSym(p, sym, member), true
+	}
+	staleImported := func(pkgName, sym, member string) bool {
+		p, found := importedPkgs[pkgName]
+		if !found {
+			return false
+		}
+		_, stale := unresolvedRef(p, sym, member)
+		return stale
+	}
 	var vs []Violation
 	seen := map[*ast.Comment]struct{}{}
 	checkGroup := func(cg *ast.CommentGroup, self string) {
@@ -160,19 +196,13 @@ func checkDocLinks(fset *token.FileSet, f *ast.File, lines []string, syms pkgSym
 				continue
 			}
 			seen[c] = struct{}{}
-			hasMember := func(typ, member string) bool {
-				pkgName, name, ok := strings.Cut(typ, ".")
-				if !ok {
-					_, found := syms.members[typ+"."+member]
-					return found
-				}
-				p, ok := importedPkgs[pkgName]
-				return ok && resolveTypesSym(p, name, member)
-			}
-			if v, ok := checkCommentDocLinks(fset, c, lines, imports, syms, self, hasMember); ok {
+			if v, ok := checkCommentDocLinks(fset, c, lines, imports, syms, self, resolveImported, staleImported); ok {
 				vs = append(vs, v)
 			}
 			vs = append(vs, checkBrokenDocLinks(fset, c, imports, importedPkgs, syms, typesPkg)...)
+			if typesPkg != nil {
+				vs = append(vs, checkUnresolvedRefs(fset, c, importedPkgs, typesPkg, self)...)
+			}
 		}
 	}
 
@@ -325,10 +355,12 @@ type docLinkSpan struct {
 // checkCommentDocLinks scans one // comment line for unlinked symbol references
 // and returns a single violation with an in-place [Fix] when any are found.
 //
-// A leading * joins the link, as in [*Type]. hasMember reports whether a type,
-// optionally qualified by its package, has the method or named field; it turns
-// [Type].Member into [Type.Member].
-func checkCommentDocLinks(fset *token.FileSet, c *ast.Comment, lines []string, imports map[string]string, syms pkgSymbols, self string, hasMember func(typ, member string) bool) (Violation, bool) {
+// A leading * joins the link, as in [*Type], and [Type].Member becomes
+// [Type.Member] when the type has that method or named field. resolveImported
+// reports whether an imported package declares a symbol or member;
+// staleImported reports whether type information proves one missing, and such
+// a reference is left alone.
+func checkCommentDocLinks(fset *token.FileSet, c *ast.Comment, lines []string, imports map[string]string, syms pkgSymbols, self string, resolveImported func(pkgName, sym, member string) (ok, known bool), staleImported func(pkgName, sym, member string) bool) (Violation, bool) {
 	if skipDocCommentLine(c.Text) {
 		return Violation{}, false
 	}
@@ -343,7 +375,13 @@ func checkCommentDocLinks(fset *token.FileSet, c *ast.Comment, lines []string, i
 	for _, m := range linkMethRe.FindAllStringSubmatchIndex(c.Text, -1) {
 		typ := c.Text[m[4]:m[5]]
 		member := c.Text[m[6]:m[7]]
-		if isInQuotes(c.Text, m[0]) || isInURL(c.Text, m[0]) || !hasMember(typ, member) {
+		var found bool
+		if pkgName, name, ok := strings.Cut(typ, "."); ok {
+			found, _ = resolveImported(pkgName, name, member)
+		} else {
+			_, found = syms.members[typ+"."+member]
+		}
+		if isInQuotes(c.Text, m[0]) || isInURL(c.Text, m[0]) || !found {
 			continue
 		}
 		spans = append(spans, docLinkSpan{start: m[0], end: m[1], ref: typ + "." + member})
@@ -357,7 +395,21 @@ func checkCommentDocLinks(fset *token.FileSet, c *ast.Comment, lines []string, i
 		if skipDocLinkMatch(c.Text, m[0]) {
 			continue
 		}
-		spans = append(spans, withStar(m[0], m[1], pkg+"."+sym))
+		member := ""
+		if m[6] >= 0 {
+			member = c.Text[m[6]:m[7]]
+		}
+		// A missing symbol or member is stale; checkUnresolvedRefs reports it.
+		if staleImported(pkg, sym, member) {
+			continue
+		}
+		end, ref := m[5], pkg+"."+sym
+		if member != "" {
+			if ok, _ := resolveImported(pkg, sym, member); ok {
+				end, ref = m[7], ref+"."+member
+			}
+		}
+		spans = append(spans, withStar(m[0], end, ref))
 	}
 	for _, m := range typeMethRe.FindAllStringSubmatchIndex(c.Text, -1) {
 		ref := c.Text[m[0]:m[1]]
@@ -445,6 +497,73 @@ func checkCommentDocLinks(fset *token.FileSet, c *ast.Comment, lines []string, i
 		}
 	}
 	return v, true
+}
+
+// checkUnresolvedRefs reports unlinked pkg.Symbol, pkg.Type.Member, and
+// Type.Member references in c that type information proves do not exist, such
+// as a method that moved to another type. They get no fix: the right target
+// needs judgment. A member is missing only when the type has no field or
+// method of that name, promoted ones included, so an informal Type.Member
+// reference to an embedded member is not reported.
+func checkUnresolvedRefs(fset *token.FileSet, c *ast.Comment, importedPkgs map[string]*types.Package, typesPkg *types.Package, self string) []Violation {
+	if skipDocCommentLine(c.Text) {
+		return nil
+	}
+	var refs []string
+	var where []string
+	for _, m := range qualSymRe.FindAllStringSubmatchIndex(c.Text, -1) {
+		p, ok := importedPkgs[c.Text[m[2]:m[3]]]
+		if !ok || skipDocLinkMatch(c.Text, m[0]) {
+			continue
+		}
+		member := ""
+		if m[6] >= 0 {
+			member = c.Text[m[6]:m[7]]
+		}
+		if ref, ok := unresolvedRef(p, c.Text[m[4]:m[5]], member); ok {
+			refs = append(refs, c.Text[m[2]:m[3]]+"."+ref)
+			where = append(where, "package "+c.Text[m[2]:m[3]])
+		}
+	}
+	for _, m := range typeMethRe.FindAllStringSubmatchIndex(c.Text, -1) {
+		if c.Text[m[0]:m[1]] == self || skipDocLinkMatch(c.Text, m[0]) {
+			continue
+		}
+		// Only a declared type with a missing member is reported: Type.Word
+		// text whose Type is not declared is prose.
+		if ref, ok := unresolvedRef(typesPkg, c.Text[m[2]:m[3]], c.Text[m[4]:m[5]]); ok && strings.Contains(ref, ".") {
+			refs = append(refs, ref)
+			where = append(where, "this package")
+		}
+	}
+	vs := make([]Violation, 0, len(refs))
+	for i, ref := range refs {
+		vs = append(vs, Violation{
+			File:    pathOf(fset, c.Pos()),
+			Line:    fset.Position(c.Pos()).Line,
+			Pos:     c.Pos(),
+			Message: fmt.Sprintf("doc comment references %s, which does not resolve in %s", ref, where[i]),
+		})
+	}
+	return vs
+}
+
+// unresolvedRef returns the part of sym, or sym.member, that pkg proves
+// missing. A missing exported symbol is reported alone. A member is reported
+// only when sym is a type without any field or method of that name.
+func unresolvedRef(pkg *types.Package, sym, member string) (string, bool) {
+	obj := pkg.Scope().Lookup(sym)
+	if obj == nil {
+		return sym, true
+	}
+	tn, ok := obj.(*types.TypeName)
+	if member == "" || !ok {
+		return "", false
+	}
+	if o, _, _ := types.LookupFieldOrMethod(tn.Type(), true, pkg, member); o != nil {
+		return "", false
+	}
+	return sym + "." + member, true
 }
 
 // checkBrokenDocLinks reports bracketed Go doc links in c that do not resolve

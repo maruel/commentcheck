@@ -337,6 +337,22 @@ func helper() {}
 				[]string{"a.go:6: doc comment references *FieldError, FindKeys, DefaultLimit, FieldError without Go doc link syntax; write [*FieldError], [FindKeys], [DefaultLimit], [FieldError]"},
 			},
 			{
+				"package imported by another file",
+				map[string]string{
+					"a.go": "package p\n\n// Foo wraps io.Reader.\ntype Foo struct{}\n",
+					"b.go": "package p\n\nimport \"io\"\n\nvar _ io.Reader\n",
+				},
+				[]string{"a.go:3: doc comment references io.Reader without Go doc link syntax; write [io.Reader]"},
+			},
+			{
+				"package name imported from two paths",
+				map[string]string{
+					"a.go": "package p\n\nimport \"crypto/rand\"\n\n// Foo calls rand.Read.\nfunc Foo() { _, _ = rand.Read(nil) }\n",
+					"b.go": "package p\n\nimport \"math/rand/v2\"\n\nvar _ = rand.N[int]\n",
+				},
+				nil,
+			},
+			{
 				"unlinked imported pointer type in doc comment",
 				map[string]string{"a.go": "package p\n\nimport \"bytes\"\n\n// Foo returns *bytes.Buffer.\nfunc Foo() {}\n"},
 				[]string{"a.go:5: doc comment references *bytes.Buffer without Go doc link syntax; write [*bytes.Buffer]"},
@@ -514,6 +530,12 @@ type Bar struct {
 	image.Point
 	B *bufio.ReadWriter
 }
+
+// Baz calls io.Reader.Read, not io.Read, which does not exist.
+type Baz struct{}
+
+// Qux reads Bar.X, promoted from [image.Point], but not Foo.Gone, io.Reader.Gone or Nothing.Here.
+type Qux struct{}
 `
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
@@ -538,6 +560,10 @@ type Bar struct {
 		"doc comment link [io.Reader.Missing] does not resolve in package io",
 		"doc comment link [image.Point.Z] does not resolve in package image",
 		"doc comment link [bufio.ReadWriter.Reader] does not resolve in package bufio",
+		"doc comment references io.Reader.Read without Go doc link syntax; write [io.Reader.Read]",
+		"doc comment references io.Read, which does not resolve in package io",
+		"doc comment references io.Reader.Gone, which does not resolve in package io",
+		"doc comment references Foo.Gone, which does not resolve in this package",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
