@@ -13,15 +13,6 @@ import (
 	"testing"
 )
 
-// fileOf reads a file of the package written by writeModule.
-func fileOf(t *testing.T, pkg *Package, name string) string {
-	src, err := os.ReadFile(filepath.Join(pkg.Dir, name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(src)
-}
-
 func TestFixPackage(t *testing.T) {
 	t.Parallel()
 	t.Run("valid", func(t *testing.T) {
@@ -170,7 +161,7 @@ func TestFix(t *testing.T) {
 		if want := "package p\n\n// Foo does X.\nfunc Foo() {}\n"; string(contents[path]) != want {
 			t.Fatalf("got:\n%s\nwant:\n%s", contents[path], want)
 		}
-		if got, err := os.ReadFile(path); err != nil || string(got) != src {
+		if got, err := os.ReadFile(path); err != nil || string(got) != src { //nolint:gosec // Test-owned path.
 			t.Fatalf("Contents modified the file on disk: %v, %s", err, got)
 		}
 
@@ -205,4 +196,13 @@ func TestFixKeepsPermissions(t *testing.T) {
 	if got := info.Mode().Perm(); got != 0o755 {
 		t.Fatalf("got %v", got)
 	}
+}
+
+// fileOf reads a file of the package written by writeModule.
+func fileOf(t *testing.T, pkg *Package, name string) string {
+	src, err := os.ReadFile(filepath.Join(pkg.Dir, name)) //nolint:gosec // Test-owned path.
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(src)
 }

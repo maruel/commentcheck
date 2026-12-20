@@ -21,43 +21,6 @@ import (
 	"testing"
 )
 
-// writeModule writes a one-package module and returns its Package. go/build
-// selects its files the way go list does, without a working directory.
-func writeModule(t *testing.T, files map[string]string) *Package {
-	dir := t.TempDir()
-	all := map[string]string{"go.mod": "module p\n\ngo 1.27\n"}
-	maps.Copy(all, files)
-	for name, src := range all {
-		path := filepath.Join(dir, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	bp, err := build.ImportDir(dir, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &Package{ImportPath: "p", Dir: dir, GoFiles: bp.GoFiles, CgoFiles: bp.CgoFiles, TestGoFiles: bp.TestGoFiles, XTestGoFiles: bp.XTestGoFiles}
-}
-
-// runCheck returns the violation messages for the files, with absolute paths
-// made relative for stable assertions.
-func runCheck(t *testing.T, files map[string]string) []string {
-	pkg := writeModule(t, files)
-	vs, err := Check(pkg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := make([]string, 0, len(vs))
-	for i := range vs {
-		out = append(out, strings.TrimPrefix(vs[i].String(), pkg.Dir+"/"))
-	}
-	return out
-}
-
 func TestCheck(t *testing.T) {
 	t.Parallel()
 	t.Run("valid", func(t *testing.T) {
@@ -585,4 +548,41 @@ type Usage struct{ Reason string }
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
+}
+
+// writeModule writes a one-package module and returns its Package. go/build
+// selects its files the way go list does, without a working directory.
+func writeModule(t *testing.T, files map[string]string) *Package {
+	dir := t.TempDir()
+	all := map[string]string{"go.mod": "module p\n\ngo 1.27\n"}
+	maps.Copy(all, files)
+	for name, src := range all {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bp, err := build.ImportDir(dir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Package{ImportPath: "p", Dir: dir, GoFiles: bp.GoFiles, CgoFiles: bp.CgoFiles, TestGoFiles: bp.TestGoFiles, XTestGoFiles: bp.XTestGoFiles}
+}
+
+// runCheck returns the violation messages for the files, with absolute paths
+// made relative for stable assertions.
+func runCheck(t *testing.T, files map[string]string) []string {
+	pkg := writeModule(t, files)
+	vs, err := Check(pkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]string, 0, len(vs))
+	for i := range vs {
+		out = append(out, strings.TrimPrefix(vs[i].String(), pkg.Dir+"/"))
+	}
+	return out
 }

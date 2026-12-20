@@ -47,34 +47,6 @@ func TestRegistered(t *testing.T) {
 	}
 }
 
-// applyEdits applies the edits to the source, like golangci-lint's fixer would.
-func applyEdits(fset *token.FileSet, src []byte, edits []analysis.TextEdit) []byte {
-	type rng struct {
-		start, end int
-		text       []byte
-	}
-	rs := make([]rng, len(edits))
-	for i, e := range edits {
-		rs[i] = rng{fset.Position(e.Pos).Offset, fset.Position(e.End).Offset, e.NewText}
-	}
-	slices.SortFunc(rs, func(a, b rng) int { return a.start - b.start })
-	var out []byte
-	prev := 0
-	for _, r := range rs {
-		out = append(out, src[prev:r.start]...)
-		out = append(out, r.text...)
-		prev = r.end
-	}
-	return append(out, src[prev:]...)
-}
-
-// write writes a source file to disk.
-func write(t *testing.T, path, src string) {
-	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestSuggestedEdits(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -184,5 +156,33 @@ func TestRunReports(t *testing.T) {
 	}
 	if len(got) != 1 {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+// applyEdits applies the edits to the source, like golangci-lint's fixer would.
+func applyEdits(fset *token.FileSet, src []byte, edits []analysis.TextEdit) []byte {
+	type rng struct {
+		start, end int
+		text       []byte
+	}
+	rs := make([]rng, len(edits))
+	for i, e := range edits {
+		rs[i] = rng{fset.Position(e.Pos).Offset, fset.Position(e.End).Offset, e.NewText}
+	}
+	slices.SortFunc(rs, func(a, b rng) int { return a.start - b.start })
+	var out []byte
+	prev := 0
+	for _, r := range rs {
+		out = append(out, src[prev:r.start]...)
+		out = append(out, r.text...)
+		prev = r.end
+	}
+	return append(out, src[prev:]...)
+}
+
+// write writes a source file to disk.
+func write(t *testing.T, path, src string) {
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

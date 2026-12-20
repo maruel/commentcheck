@@ -1,2 +1,5 @@
-custom-gcl
+/.ruff_cache/
+/.venv/
 coverage.out
+custom-gcl
+custom-gcl.exe

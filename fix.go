@@ -86,7 +86,7 @@ func hashPackage(pkg *Package) (string, error) {
 	h := sha256.New()
 	names := slices.Concat(pkg.GoFiles, pkg.CgoFiles, pkg.TestGoFiles, pkg.XTestGoFiles)
 	for _, name := range names {
-		src, err := os.ReadFile(filepath.Join(pkg.Dir, name))
+		src, err := os.ReadFile(filepath.Join(pkg.Dir, name)) //nolint:gosec // The user names the packages to read.
 		if err != nil {
 			return "", err
 		}
@@ -204,7 +204,7 @@ func formatLines(path string, lines []string) ([]byte, error) {
 // readLines returns the 1-indexable lines of the file at path, without the
 // trailing newline.
 func readLines(path string) ([]string, error) {
-	src, err := os.ReadFile(path)
+	src, err := os.ReadFile(path) //nolint:gosec // The user names the packages to read.
 	if err != nil {
 		return nil, err
 	}

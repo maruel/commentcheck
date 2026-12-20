@@ -17,4 +17,5 @@ if ! git diff --quiet; then
   printf '%s\n' 'Stage all tracked changes before committing; the index check reads the worktree.' >&2
   exit 1
 fi
+python3 scripts/lint_binaries.py
 python3 scripts/update_agents_file_index.py --check

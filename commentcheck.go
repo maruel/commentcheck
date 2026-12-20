@@ -87,56 +87,6 @@ func ListPackages(patterns []string) ([]Package, error) {
 	return pkgs, nil
 }
 
-// listExports returns the export data file of every package the patterns
-// depend on, or nil when go list cannot build them, e.g. for code that does not
-// compile. Type information is optional, so its failure is not an error.
-func listExports(patterns []string) map[string]string {
-	args := append([]string{"list", "-e", "-export", "-deps", "-json=ImportPath,Export"}, patterns...)
-	out, err := exec.Command("go", args...).Output() //nolint:noctx // Package listing has no caller context.
-	if err != nil {
-		return nil
-	}
-	dec := jsontext.NewDecoder(bytes.NewReader(out))
-	exports := map[string]string{}
-	for {
-		var raw struct{ ImportPath, Export string }
-		if err := json.UnmarshalDecode(dec, &raw); err != nil {
-			if errors.Is(err, io.EOF) {
-				return exports
-			}
-			return nil
-		}
-		if raw.Export != "" {
-			exports[raw.ImportPath] = raw.Export
-		}
-	}
-}
-
-// typeCheck type-checks files with the export data of pkg's dependencies. It
-// returns nil without export data or when the package does not type-check, so
-// the checks that need types are skipped rather than reporting on bad input.
-func typeCheck(fset *token.FileSet, files []*ast.File, pkg *Package) *types.Package {
-	if pkg.exports == nil {
-		return nil
-	}
-	imp := importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
-		if p, ok := pkg.ImportMap[path]; ok {
-			path = p
-		}
-		export, ok := pkg.exports[path]
-		if !ok {
-			return nil, fmt.Errorf("no export data for %s", path)
-		}
-		return os.Open(export)
-	})
-	conf := types.Config{Importer: imp, FakeImportC: true}
-	typesPkg, err := conf.Check(pkg.ImportPath, fset, files, nil)
-	if err != nil {
-		return nil
-	}
-	return typesPkg
-}
-
 // Check parses the package files and returns one Violation per invalid or
 // detached comment, sorted by file then line.
 func Check(pkg *Package) ([]Violation, error) {
@@ -202,6 +152,56 @@ func CheckTypes(fset *token.FileSet, files []*ast.File, pkg *types.Package) []Vi
 		violations = append(violations, checkFile(fset, f, test, syms, pkg)...)
 	}
 	return violations
+}
+
+// listExports returns the export data file of every package the patterns
+// depend on, or nil when go list cannot build them, e.g. for code that does not
+// compile. Type information is optional, so its failure is not an error.
+func listExports(patterns []string) map[string]string {
+	args := append([]string{"list", "-e", "-export", "-deps", "-json=ImportPath,Export"}, patterns...)
+	out, err := exec.Command("go", args...).Output() //nolint:noctx // Package listing has no caller context.
+	if err != nil {
+		return nil
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(out))
+	exports := map[string]string{}
+	for {
+		var raw struct{ ImportPath, Export string }
+		if err := json.UnmarshalDecode(dec, &raw); err != nil {
+			if errors.Is(err, io.EOF) {
+				return exports
+			}
+			return nil
+		}
+		if raw.Export != "" {
+			exports[raw.ImportPath] = raw.Export
+		}
+	}
+}
+
+// typeCheck type-checks files with the export data of pkg's dependencies. It
+// returns nil without export data or when the package does not type-check, so
+// the checks that need types are skipped rather than reporting on bad input.
+func typeCheck(fset *token.FileSet, files []*ast.File, pkg *Package) *types.Package {
+	if pkg.exports == nil {
+		return nil
+	}
+	imp := importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
+		if p, ok := pkg.ImportMap[path]; ok {
+			path = p
+		}
+		export, ok := pkg.exports[path]
+		if !ok {
+			return nil, fmt.Errorf("no export data for %s", path)
+		}
+		return os.Open(export) //nolint:gosec // go list reports the export data path.
+	})
+	conf := types.Config{Importer: imp, FakeImportC: true}
+	typesPkg, err := conf.Check(pkg.ImportPath, fset, files, nil)
+	if err != nil {
+		return nil
+	}
+	return typesPkg
 }
 
 // parseNonGenerated parses one source file and returns nil when it is generated.
