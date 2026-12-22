@@ -2,6 +2,8 @@
 // source code is governed by the Apache v2 license that can be found in the
 // LICENSE file.
 
+// commentcheck CLI: package patterns, -fix reordering, violation report on stderr
+
 // Command commentcheck reports invalid Go declaration comments and detached
 // doc comments that look like they belong to a declaration in the same file.
 //

@@ -2,6 +2,8 @@
 // source code is governed by the Apache v2 license that can be found in the
 // LICENSE file.
 
+// Checker entry point: package listing, syntax and type checks, non-generated file parsing, violation ordering
+
 // Package commentcheck reports invalid Go declaration comments and detached
 // doc comments that look like they belong to a declaration in the same file.
 //

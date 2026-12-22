@@ -1,5 +1,5 @@
 #!/bin/bash
-# Checks that the staged snapshot has a current AGENTS.md file index.
+# Checks that the staged snapshot has a current file index.
 
 set -euo pipefail
 

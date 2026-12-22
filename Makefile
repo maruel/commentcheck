@@ -1,4 +1,4 @@
-# Fix, verify, and test the Go linter and its AGENTS.md index.
+# Fix, verify, and test the Go linter and its file index.
 
 .DEFAULT_GOAL := help
 .DELETE_ON_ERROR:
